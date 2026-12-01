@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../components/auth";
 import { createClient } from "../lib/supabase";
 import { dueMindfulPhrase,markMindfulShown, markMindfulShownInSupabase, syncMindfulShown, } from "../lib/diary-store";
+import { ChevronDown } from "lucide-react";
 let mindfulShownThisVisit = false;
 
 type Session = {
@@ -293,7 +294,7 @@ export function FriendChat({ name }: { name: string }) {
   };
 
   return (
-    <section className="mt-4 flex min-h-0 flex-1 flex-col">
+    <section className="relative mt-4 flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between">
         <div>
           <h2 className="font-serif text-[22px] leading-none text-ink">
@@ -387,6 +388,7 @@ function ChatWindow({
   const [historyLoading, setHistoryLoading] = useState(true);
 
   const boxRef = useRef<HTMLDivElement | null>(null);
+  const [showScrollButton, setShowScrollButton] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
   const transport = useMemo(
@@ -692,6 +694,13 @@ function ChatWindow({
     <>
       <div
         ref={boxRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          const distanceFromBottom =
+            el.scrollHeight - el.scrollTop - el.clientHeight;
+
+          setShowScrollButton(distanceFromBottom > 100);
+        }}
         className="glass mt-3 flex-1 space-y-3 overflow-y-auto rounded-3xl p-4 ring-1 ring-white/70"
       >
         {historyLoading && (
@@ -722,6 +731,22 @@ function ChatWindow({
           </p>
         )}
       </div>
+
+      {showScrollButton && (
+        <button
+          type="button"
+          onClick={() => {
+            boxRef.current?.scrollTo({
+              top: boxRef.current.scrollHeight,
+              behavior: "smooth",
+            });
+          }}
+          className="absolute bottom-24 right-7 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-white/70 bg-white/80 text-ink shadow-lg backdrop-blur-md transition hover:scale-105 dark:border-white/20 dark:bg-[#30283B]/90 dark:text-white"
+          aria-label="Scroll to latest message"
+        >
+          <ChevronDown size={20} />
+        </button>
+      )}
 
       <div className="glass mt-3 flex items-end gap-2 rounded-3xl p-2 ring-1 ring-white/70">
         <textarea

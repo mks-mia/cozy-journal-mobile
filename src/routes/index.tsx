@@ -135,6 +135,20 @@ function DiaryApp() {
   const [view, setView] = useState<View>("pages");
   const [viewRestored, setViewRestored] = useState(false);
   const [mindfulSynced, setMindfulSynced] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideStep, setGuideStep] = useState(0);
+
+  useEffect(() => {
+    if (!userId) return;
+
+    const completed = localStorage.getItem(
+      `lamplit.guideCompleted.${userId}`,
+    );
+
+    if (completed !== "true") {
+      setGuideOpen(true);
+    }
+  }, [userId]);
 
   useEffect(() => {
     const savedTheme = localStorage.getItem("lamplit.theme");
@@ -387,6 +401,27 @@ function DiaryApp() {
     setView(next);
   };
 
+  const finishGuide = () => {
+    localStorage.setItem(
+      `lamplit.guideCompleted.${userId}`,
+      "true",
+    );
+    setGuideOpen(false);
+    setGuideStep(0);
+  };
+
+  const nextGuideStep = () => {
+    if (guideStep === 4) {
+      finishGuide();
+    } else {
+      setGuideStep((step) => step + 1);
+    }
+  };
+
+  const previousGuideStep = () => {
+    setGuideStep((step) => Math.max(0, step - 1));
+  };
+
   if (!hydrated) {
     return <div className="min-h-dvh bg-vellum" />;
   }
@@ -413,7 +448,11 @@ function DiaryApp() {
         style={{ animationDelay: "3s" }}
       />
 
-      <div className="relative z-10 flex min-h-dvh flex-col px-5 pb-4 pt-5">
+      <div className={`relative z-10 flex flex-col px-5 pb-28 pt-5 ${view === "friend"
+                                                                        ? "h-dvh min-h-0 overflow-hidden"
+                                                                        : "min-h-dvh"
+                                                                    }`}
+      >
         <Header name={name} onHome={() => go("pages")} onSettings={() => go("settings")} />
 
         {remindersEnabled && !bannerDismissed && dueSoonCount > 0 && view !== "tasks" && (
@@ -488,12 +527,21 @@ function DiaryApp() {
         <BottomNav
           tab={tab}
           taskBadge={remindersEnabled ? dueSoonCount : 0}
+          guideStep={guideOpen ? guideStep : null}
           onDiary={() => go("pages")}
           onLog={() => go("log")}
           onTasks={() => go("tasks")}
           onFriend={() => go("friend")}
           onStats={() => go("stats")}
         />
+        {guideOpen && (
+          <GuidePopup
+            step={guideStep}
+            onNext={nextGuideStep}
+            onBack={previousGuideStep}
+            onSkip={finishGuide}
+          />
+        )}
       </div>
     </div>
   );
@@ -1928,6 +1976,7 @@ function PagesList({
 function BottomNav({
   tab,
   taskBadge,
+  guideStep,
   onDiary,
   onLog,
   onTasks,
@@ -1936,32 +1985,37 @@ function BottomNav({
 }: {
   tab: "diary" | "log" | "tasks" | "friend" | "stats";
   taskBadge: number;
+  guideStep: number | null;
   onDiary: () => void;
   onLog: () => void;
   onTasks: () => void;
   onFriend: () => void;
   onStats: () => void;
 }) {
-  const item = (active: boolean) =>
-    `relative flex flex-1 flex-col items-center justify-center gap-1 rounded-2xl py-2 transition-all duration-200 ${
-      active
-        ? "bg-[#A58AB9]/20 text-[#806493] dark:bg-[#A58AB9]/25 dark:text-[#D8C3E8]"
-        : "text-ink-soft hover:bg-white/40 dark:hover:bg-white/10"
-    }`;
+  const item = (active: boolean, highlighted: boolean) =>
+  `relative flex flex-1 flex-col items-center justify-center gap-1 rounded-2xl py-2 transition-all duration-200 ${
+    active
+      ? "bg-[#A58AB9]/20 text-[#806493] dark:bg-[#A58AB9]/25 dark:text-[#D8C3E8]"
+      : "text-ink-soft hover:bg-white/40 dark:hover:bg-white/10"
+  } ${
+    highlighted
+      ? "z-10 scale-110 bg-[#E9DDF2] text-[#674681] ring-[3px] ring-[#A58AB9] shadow-[0_0_0_5px_rgba(165,138,185,0.25),0_0_18px_rgba(165,138,185,0.65)] dark:bg-[#49365A] dark:text-white dark:ring-[#D8B9F0]"
+    : ""
+  }`;
 
   return (
-    <nav className="glass mt-3 flex items-center gap-1 rounded-[24px] p-2 ring-1 ring-white/70">
-      <button onClick={onDiary} className={item(tab === "diary")}>
+    <nav className="glass fixed inset-x-5 bottom-0 z-40 flex items-center gap-1 rounded-[24px] p-2 pb-[calc(env(safe-area-inset-bottom)+12px)] ring-1 ring-white/70">
+      <button onClick={onDiary} className={item(tab === "diary", guideStep === 0)}>
         <BookOpen size={21} strokeWidth={1.8} />
         <span className="text-[10px] font-medium">Diary</span>
       </button>
 
-      <button onClick={onLog} className={item(tab === "log")}>
+      <button onClick={onLog} className={item(tab === "log", guideStep === 1)}>
         <NotebookPen size={21} strokeWidth={1.8} />
         <span className="text-[10px] font-medium">Log</span>
       </button>
 
-      <button onClick={onTasks} className={item(tab === "tasks")}>
+      <button onClick={onTasks} className={item(tab === "tasks", guideStep === 2)}>
         <span className="relative">
           <ListChecks size={21} strokeWidth={1.8} />
           {taskBadge > 0 && (
@@ -1973,16 +2027,131 @@ function BottomNav({
         <span className="text-[10px] font-medium">Tasks</span>
       </button>
 
-      <button onClick={onFriend} className={item(tab === "friend")}>
+      <button onClick={onFriend} className={item(tab === "friend", guideStep === 3)}>
         <MessageCircleHeart size={21} strokeWidth={1.8} />
         <span className="text-[10px] font-medium">Friend</span>
       </button>
 
-      <button onClick={onStats} className={item(tab === "stats")}>
+      <button onClick={onStats} className={item(tab === "stats", guideStep === 4)}>
         <ChartNoAxesColumnIncreasing size={21} strokeWidth={1.8} />
         <span className="text-[10px] font-medium">Stats</span>
       </button>
     </nav>
+  );
+}
+
+function GuidePopup({
+  step,
+  onNext,
+  onBack,
+  onSkip,
+}: {
+  step: number;
+  onNext: () => void;
+  onBack: () => void;
+  onSkip: () => void;
+}) {
+  const steps = [
+    {
+      icon: "book-open",
+      title: "Your Diary",
+      description:
+        "A quiet space to write, reflect, and revisit your thoughts.",
+    },
+    {
+      icon: "notebook-pen",
+      title: "Daily Log",
+      description:
+        "Record your daily activities and keep track of your day.",
+    },
+    {
+      icon: "list-checks",
+      title: "Your Tasks",
+      description:
+        "Organize what needs to be done and keep track of deadlines.",
+    },
+    {
+      icon: "message-circle-heart",
+      title: "Friend Chat",
+      description:
+        "Talk with Luca whenever you need a moment to reflect.",
+    },
+    {
+      icon: "chart-no-axes-column-increasing",
+      title: "Your Progress",
+      description:
+        "Look back at your activity and see how consistently you're growing.",
+    },
+  ];
+
+  const current = steps[step] ?? steps[0]!;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/25 px-5 backdrop-blur-sm">
+      <div className="glass w-full max-w-sm rounded-[28px] p-6 shadow-xl">
+        <div className="mb-5 flex items-center justify-between">
+          <span className="text-xs font-medium text-ink-soft">
+            GETTING STARTED
+          </span>
+          <button
+            onClick={onSkip}
+            className="text-xs text-ink-soft hover:text-ink"
+          >
+            Skip
+          </button>
+        </div>
+
+        <div className="mb-5 flex justify-center">
+          <div className="flex size-16 items-center justify-center rounded-2xl bg-[#A58AB9]/15 text-[#9275A8]">
+            {step === 0 && <BookOpen size={30} />}
+            {step === 1 && <NotebookPen size={30} />}
+            {step === 2 && <ListChecks size={30} />}
+            {step === 3 && <MessageCircleHeart size={30} />}
+            {step === 4 && <ChartNoAxesColumnIncreasing size={30} />}
+          </div>
+        </div>
+
+        <div className="text-center">
+          <h2 className="font-serif text-2xl text-ink">
+            {current.title}
+          </h2>
+          <p className="mt-2 text-sm leading-relaxed text-ink-soft">
+            {current.description}
+          </p>
+        </div>
+
+        <div className="mt-6 flex justify-center gap-2">
+          {steps.map((_, index) => (
+            <span
+              key={index}
+              className={`h-1.5 rounded-full transition-all ${
+                index === step
+                  ? "w-6 bg-[#A58AB9]"
+                  : "w-1.5 bg-[#A58AB9]/25"
+              }`}
+            />
+          ))}
+        </div>
+
+        <div className="mt-6 flex items-center gap-3">
+          {step > 0 && (
+            <button
+              onClick={onBack}
+              className="flex-1 rounded-full border border-white/60 py-3 text-sm text-ink-soft"
+            >
+              Back
+            </button>
+          )}
+
+          <button
+            onClick={onNext}
+            className="flex-1 rounded-full bg-ink py-3 text-sm font-medium text-vellum transition-opacity hover:opacity-90"
+          >
+            {step === steps.length - 1 ? "Get Started" : "Next"}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 
