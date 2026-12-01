@@ -701,7 +701,7 @@ function ChatWindow({
 
           setShowScrollButton(distanceFromBottom > 100);
         }}
-        className="glass mt-3 flex-1 space-y-3 overflow-y-auto rounded-3xl p-4 ring-1 ring-white/70"
+        className="glass mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain touch-pan-y rounded-3xl p-4 ring-1 ring-white/70 [ -webkit-overflow-scrolling:touch ]"
       >
         {historyLoading && (
           <p className="mt-6 text-center text-[13px] text-ink-soft">
