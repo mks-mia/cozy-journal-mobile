@@ -798,7 +798,7 @@ function Bubble({ role, text }: { role: string; text: string }) {
         className={`max-w-[82%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-[15px] leading-relaxed ${
           mine
             ? "bg-ink text-vellum"
-            : "bg-white/70 text-ink ring-1 ring-ink/5"
+            : "bg-primary/20 text-ink ring-1 ring-primary/25 backdrop-blur-md"
         }`}
       >
         {linkify(text, mine)}

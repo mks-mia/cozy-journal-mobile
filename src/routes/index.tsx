@@ -1,6 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { CalendarIcon } from "lucide-react";
+import { CalendarIcon,BookOpen,
+  NotebookPen,
+  ListChecks,
+  MessageCircleHeart,
+  ChartNoAxesColumnIncreasing, } from "lucide-react";
 import {
   subscribeToPush,
   unsubscribeFromPush,
@@ -132,6 +136,14 @@ function DiaryApp() {
   const [viewRestored, setViewRestored] = useState(false);
   const [mindfulSynced, setMindfulSynced] = useState(false);
 
+  useEffect(() => {
+    const savedTheme = localStorage.getItem("lamplit.theme");
+
+    document.documentElement.classList.toggle(
+      "dark",
+      savedTheme === "dark",
+    );
+  }, []);
   useEffect(() => {
     if (!userId) return;
 
@@ -1274,7 +1286,7 @@ function TaskRow({ task, now, userId, onChanged }: { task: Task; now: number;use
         className={`mt-[2px] grid size-5 shrink-0 place-items-center rounded-full ring-1 transition-colors ${
           task.completed
             ? "bg-ink text-vellum ring-ink"
-            : "bg-white/60 text-transparent ring-ink/20"
+            : "bg-muted text-transparent ring-ink/20"
         }`}
       >
         <span className="block h-[6px] w-[10px] -translate-y-[1px] rotate-[-45deg] border-b-2 border-l-2 border-current" />
@@ -1334,6 +1346,16 @@ function SettingsView({
       : "unsupported",
   );
   const [enabled, setEnabled] = useState(() => getReminderState().enabled);
+  const [darkMode, setDarkMode] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      localStorage.getItem("lamplit.theme") === "dark",
+  );
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", darkMode);
+    localStorage.setItem("lamplit.theme", darkMode ? "dark" : "light");
+  }, [darkMode]);
 
   const [confirming, setConfirming] = useState(false);
 
@@ -1391,6 +1413,38 @@ function SettingsView({
       <PageTitle eyebrow="Settings" title="Your setup" />
 
       <section className="mt-4 flex-1 min-h-0 space-y-3 overflow-y-auto pb-2">
+        <div className="glass rounded-[16px] p-4 ring-1 ring-white/70">
+          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-lamplight">
+            Appearance
+          </p>
+
+          <div className="mt-3 flex items-center justify-between gap-3">
+            <div>
+              <p className="font-sans text-[14px] font-medium text-ink">
+                Dark mode
+              </p>
+              <p className="mt-1 font-sans text-[12px] text-ink-soft">
+                Switch between light and dark themes
+              </p>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={darkMode}
+              onClick={() => setDarkMode((current) => !current)}
+              className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${
+                darkMode ? "bg-primary" : "bg-ink/20"
+              }`}
+            >
+              <span
+                className={`absolute left-1 top-1 size-5 rounded-full bg-white shadow-sm transition-transform ${
+                  darkMode ? "translate-x-6" : "translate-x-0"
+                }`}
+              />
+            </button>
+          </div>
+        </div>
         <div className="glass rounded-[16px] p-4 ring-1 ring-white/70">
           <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-lamplight">
             Your name
@@ -1660,6 +1714,17 @@ function PageView({
     }
     onChanged();
   };
+  const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    e.preventDefault();
+
+    const text = e.clipboardData.getData("text/plain");
+
+    document.execCommand("insertText", false, text);
+
+    if (editorRef.current) {
+      handleChange(editorRef.current.innerHTML);
+    }
+  };
 
   const commitTitle = () => {
     const clean = title.trim();
@@ -1729,6 +1794,7 @@ function PageView({
             <div
               ref={editorRef}
               contentEditable
+              onPaste={handlePaste}
               suppressContentEditableWarning
               role="textbox"
               aria-multiline="true"
@@ -1858,6 +1924,7 @@ function PagesList({
   );
 }
 
+
 function BottomNav({
   tab,
   taskBadge,
@@ -1876,39 +1943,49 @@ function BottomNav({
   onStats: () => void;
 }) {
   const item = (active: boolean) =>
-    `relative flex-1 rounded-full py-2.5 text-center font-sans text-[12px] font-medium transition-colors ${
-      active ? "bg-ink text-vellum" : "text-ink-soft hover:bg-white/60"
+    `relative flex flex-1 flex-col items-center justify-center gap-1 rounded-2xl py-2 transition-all duration-200 ${
+      active
+        ? "bg-[#A58AB9]/20 text-[#806493] dark:bg-[#A58AB9]/25 dark:text-[#D8C3E8]"
+        : "text-ink-soft hover:bg-white/40 dark:hover:bg-white/10"
     }`;
 
   return (
-    <nav className="glass mt-3 flex items-center gap-0.5 rounded-full p-1 ring-1 ring-white/70">
+    <nav className="glass mt-3 flex items-center gap-1 rounded-[24px] p-2 ring-1 ring-white/70">
       <button onClick={onDiary} className={item(tab === "diary")}>
-        Diary
+        <BookOpen size={21} strokeWidth={1.8} />
+        <span className="text-[10px] font-medium">Diary</span>
       </button>
+
       <button onClick={onLog} className={item(tab === "log")}>
-        Log
+        <NotebookPen size={21} strokeWidth={1.8} />
+        <span className="text-[10px] font-medium">Log</span>
       </button>
+
       <button onClick={onTasks} className={item(tab === "tasks")}>
-        Tasks
-        {taskBadge > 0 && (
-          <span
-            className={`ml-1 font-mono text-[10px] ${
-              tab === "tasks" ? "text-vellum/70" : "text-lamplight"
-            }`}
-          >
-            {taskBadge}
-          </span>
-        )}
+        <span className="relative">
+          <ListChecks size={21} strokeWidth={1.8} />
+          {taskBadge > 0 && (
+            <span className="absolute -right-2 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-lamplight px-1 font-mono text-[9px] text-ink">
+              {taskBadge}
+            </span>
+          )}
+        </span>
+        <span className="text-[10px] font-medium">Tasks</span>
       </button>
+
       <button onClick={onFriend} className={item(tab === "friend")}>
-        Friend
+        <MessageCircleHeart size={21} strokeWidth={1.8} />
+        <span className="text-[10px] font-medium">Friend</span>
       </button>
+
       <button onClick={onStats} className={item(tab === "stats")}>
-        Stats
+        <ChartNoAxesColumnIncreasing size={21} strokeWidth={1.8} />
+        <span className="text-[10px] font-medium">Stats</span>
       </button>
     </nav>
   );
 }
+
 
 /* ------------------------------- stats view ------------------------------- */
 
@@ -1972,7 +2049,7 @@ function StatsView() {
       ) : (
         <>
           <section className="glass mt-4 flex gap-3 rounded-[20px] p-4 ring-1 ring-white/70">
-            <div className="flex-1 rounded-[14px] bg-white/50 p-3 text-center">
+            <div className="flex-1 rounded-[14px] bg-primary/15 backdrop-blur-md ring-1 ring-primary/10 p-3 text-center">
               <p className="font-serif text-[26px] font-semibold leading-none text-ink">
                 {Math.round(overallToday * 100)}%
               </p>
@@ -1980,7 +2057,7 @@ function StatsView() {
                 Today
               </p>
             </div>
-            <div className="flex-1 rounded-[14px] bg-white/50 p-3 text-center">
+            <div className="flex-1 rounded-[14px] bg-primary/15 backdrop-blur-md ring-1 ring-primary/10 p-3 text-center">
               <p className="font-serif text-[26px] font-semibold leading-none text-ink">
                 {Math.round(overallWeek * 100)}%
               </p>
@@ -2012,7 +2089,7 @@ function StatsView() {
                         <div
                           key={d}
                           title={`${shortDate(d)} — ${Math.round(p * 100)}%`}
-                          className={`flex-1 rounded-sm ${p >= 1 ? "bg-lamplight" : "bg-ink/15"}`}
+                          className={`flex-1 rounded-sm transition-colors ${p >= 1 ? "bg-lamplight" : "bg-[#A58AB9]/25"}`}
                           style={{ height: `${Math.max(8, p * 100)}%` }}
                         />
                       );
@@ -2023,16 +2100,16 @@ function StatsView() {
                   </p>
 
                   <div className="mt-2 flex gap-2 font-mono text-[11px] text-ink-soft">
-                    <span className="flex-1 rounded-full bg-white/50 px-2.5 py-1 text-center">
+                    <span className="flex-1 rounded-full bg-primary/15 ring-1 ring-primary/10 px-2.5 py-1 text-center">
                       Today {Math.round(todayPct * 100)}%
                     </span>
-                    <span className="flex-1 rounded-full bg-white/50 px-2.5 py-1 text-center">
+                    <span className="flex-1 rounded-full bg-primary/15 ring-1 ring-primary/10 px-2.5 py-1 text-center">
                       7d {Math.round(week * 100)}%
                     </span>
-                    <span className="flex-1 rounded-full bg-white/50 px-2.5 py-1 text-center">
+                    <span className="flex-1 rounded-full bg-primary/15 ring-1 ring-primary/10 px-2.5 py-1 text-center">
                       30d {Math.round(month * 100)}%
                     </span>
-                    <span className="flex-1 rounded-full bg-lamplight/20 px-2.5 py-1 text-center text-lamplight">
+                    <span className="flex-1 rounded-full bg-[#DDA9B5]/25 px-2.5 py-1 text-center text-[#A66F83] dark:text-[#E5B5C3] ring-1 ring-[#DDA9B5]/30">
                       {streak}d streak
                     </span>
                   </div>
