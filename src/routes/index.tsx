@@ -1758,7 +1758,7 @@ function PageView({
     setFontSize(clamped);
     const saved = setPageFontSize(page.id, clamped);
     if (saved) {
-      void syncPage(userId, saved);
+      if (userId) void syncPage(userId, saved);
     }
     onChanged();
   };
@@ -1780,7 +1780,7 @@ function PageView({
     const saved = renamePage(page.id, clean);
     if (saved) {
       setTitle(saved.title);
-      void syncPage(userId, saved);
+      if (userId) void syncPage(userId, saved);
     }
     onChanged();
   };
