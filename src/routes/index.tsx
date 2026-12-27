@@ -11,6 +11,8 @@ import {
 } from "@/lib/push-notifications";
 import {
   getPages,
+  getUserName,
+  saveUserName,
   getPage,
   createPage,
   updatePage,
@@ -28,12 +30,17 @@ import {
   getLogs,
   syncLogs,
   addLogToSupabase,
+  addLog,
   deleteLogFromSupabase,
+  deleteLog,
   syncTrackers,
   addTrackerToSupabase,
+  addTracker,
   deleteTrackerFromSupabase,
+  deleteTracker,
   syncTrackerProgress,
   setProgressInSupabase,
+  setProgress,
   migrateTrackersToSupabase,
   getTrackers,
   getProgressMap,
@@ -47,6 +54,7 @@ import {
   syncTasks,
   addTaskToSupabase,
   updateTaskInSupabase,
+  updateTask,
   deleteTaskFromSupabase,
   migrateTasksToSupabase,
   getReminderState,
@@ -78,7 +86,7 @@ import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import Auth from "../components/auth";
-import { useAuth } from "../components/auth";
+import { useAuth, useGuestMode } from "../components/auth";
 import { createClient } from "../lib/supabase";
 
 const supabase = createClient();
@@ -130,8 +138,9 @@ type View = "pages" | "page" | "log" | "tasks" | "friend" | "stats" | "settings"
 
 function DiaryApp() {
   const user = useAuth();
-  const userId = user?.id;
-  const name = user?.user_metadata?.["name"] ?? user?.email ?? "";
+  const isGuest = useGuestMode();
+  const userId = user?.id ?? "";
+  const name = user ? (user.user_metadata?.["name"] ?? user.email ?? "") : getUserName();
   const [view, setView] = useState<View>("pages");
   const [viewRestored, setViewRestored] = useState(false);
   const [mindfulSynced, setMindfulSynced] = useState(false);
@@ -164,7 +173,8 @@ function DiaryApp() {
     let cancelled = false;
 
     const loadMindfulNotification = async () => {
-      await syncMindfulNotified(userId);
+      if (userId) await syncMindfulNotified(userId);
+      else setMindfulSynced(true);
 
       if (!cancelled) {
         setMindfulSynced(true);
@@ -224,6 +234,7 @@ function DiaryApp() {
     let channel: ReturnType<typeof supabase.channel> | undefined;
 
     const loadTasks = async () => {
+      if (!userId) return;
       const migrated = await migrateTasksToSupabase(userId);
 
       if (!migrated || cancelled) return;
@@ -285,7 +296,7 @@ function DiaryApp() {
     let channel: ReturnType<typeof supabase.channel> | undefined;
 
     const refreshPages = async () => {
-      await syncPages(userId);
+      if (userId) await syncPages(userId);
 
       if (!cancelled) {
         refresh();
@@ -328,9 +339,7 @@ function DiaryApp() {
       }
     };
   }, [userId]);
-  if (!user) {
-    return null;
-  }
+  if (!user && !isGuest) return null;
 
 
   // Read fresh every render — small data set, always in sync with storage.
@@ -368,7 +377,7 @@ function DiaryApp() {
         // notification blocked — in-app banner still covers it
       }
       markNotified(task.id, threshold);
-      void updateTaskInSupabase(userId, task.id, {
+      if (userId) void updateTaskInSupabase(userId, task.id, {
         notified: [...task.notified, threshold],
       });
     }
@@ -385,7 +394,7 @@ function DiaryApp() {
         } catch {
           // notification blocked — the Friend chat still shows it
         }
-        void markMindfulNotifiedInSupabase(userId, now);
+        if (userId) void markMindfulNotifiedInSupabase(userId, now);
       }
     }
     if (pending.length > 0) refresh();
@@ -465,9 +474,9 @@ function DiaryApp() {
         )}
 
         {view === "log" ? (
-          <LogView userId={user.id} onChanged={refresh} />
+          <LogView userId={userId} onChanged={refresh} />
         ) : view === "tasks" ? (
-          <TasksView userId={user.id} now={now} buckets={buckets} onChanged={refresh} />
+          <TasksView userId={userId} now={now} buckets={buckets} onChanged={refresh} />
         ) : view === "friend" ? (
           <FriendChat name={name} />
         ) : view === "stats" ? (
@@ -479,25 +488,15 @@ function DiaryApp() {
             setRemindersEnabled(enabled);
           }}
           onRename={async (value) => {
-            const { error } = await supabase.auth.updateUser({
-              data: {
-                name: value,
-              },
-            });
-
-            if (error) {
-              console.error("Failed to update name:", error);
-              return;
-            }
-
+            if (isGuest) { saveUserName(value); refresh(); return; }
+            const { error } = await supabase.auth.updateUser({ data: { name: value } });
+            if (error) { console.error("Failed to update name:", error); return; }
             refresh();
           }}
           onLogout={async () => {
+            if (isGuest) { localStorage.removeItem("lamplit.guestMode"); window.location.reload(); return; }
             const { error } = await supabase.auth.signOut();
-
-            if (error) {
-              console.error("Failed to log out:", error);
-            }
+            if (error) console.error("Failed to log out:", error);
           }}
           onBack={() => go("pages")}
           onCleared={() => {
@@ -507,7 +506,7 @@ function DiaryApp() {
         ) : view === "page" && open ? (
           <PageView
             page={open}
-            userId={user.id}
+            userId={userId}
             onBack={() => go("pages")}
             onChanged={refresh}
             onDeleted={() => go("pages")}
@@ -519,7 +518,7 @@ function DiaryApp() {
             onCreate={(title) => {
               const created = createPage(title);
               openPage(created.id);
-              void syncPage(user.id, created);
+              if (userId) void syncPage(userId, created);
             }}
           />
         )}
@@ -674,12 +673,13 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
     let channel: ReturnType<typeof supabase.channel> | undefined;
 
     const loadLogs = async () => {
-      const syncedLogs = await syncLogs(userId);
+      const syncedLogs = userId ? await syncLogs(userId) : getLogs();
 
       if (cancelled) return;
 
       setAllLogs(syncedLogs);
 
+      if (!userId) return;
       channel = supabase
         .channel(`daily-logs-${userId}`)
         .on(
@@ -723,6 +723,7 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
     let channel: ReturnType<typeof supabase.channel> | undefined;
 
     const loadTrackers = async () => {
+      if (!userId) { setAllTrackers(getTrackers()); setAllProgress(getProgressMap()); return; }
       const migrated = await migrateTrackersToSupabase(userId);
 
       if (!migrated || cancelled) return;
@@ -801,7 +802,7 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
   const submit = async () => {
     if (!canAdd) return;
 
-    const entry = await addLogToSupabase(userId, text.trim(), date);
+    const entry = userId ? await addLogToSupabase(userId, text.trim(), date) : addLog(text.trim(), date);
 
     if (!entry) return;
 
@@ -813,12 +814,12 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
   const submitTracker = async () => {
     if (!tName.trim()) return;
 
-    const tracker = await addTrackerToSupabase(
+    const tracker = userId ? await addTrackerToSupabase(
       userId,
       tName.trim(),
       Number(tTarget) || 1,
       tUnit.trim(),
-    );
+    ) : addTracker(tName.trim(), Number(tTarget) || 1, tUnit.trim());
 
     if (!tracker) return;
 
@@ -927,12 +928,12 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
                     onClick={async () => {
                       const current = progress[t.id] ?? 0;
                       const next = Math.max(0, current - 1);
-                      const saved = await setProgressInSupabase(
+                      const saved = userId ? await setProgressInSupabase(
                         userId,
                         date,
                         t.id,
                         next,
-                      );
+                      ) : (setProgress(date, t.id, next), true);
                       if (saved) {
                         setAllProgress((currentMap) => ({
                           ...currentMap,
@@ -1008,7 +1009,7 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
 
                 <button
                   onClick={async () => {
-                    const deleted = await deleteTrackerFromSupabase(userId, t.id);
+                    const deleted = userId ? await deleteTrackerFromSupabase(userId, t.id) : (deleteTracker(t.id), true);
 
                     if (deleted) {
                       setAllTrackers((current) =>
@@ -1136,7 +1137,7 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
                 </p>
                 <button
                   onClick={async () => {
-                    const deleted = await deleteLogFromSupabase(userId, l.id);
+                    const deleted = userId ? await deleteLogFromSupabase(userId, l.id) : (deleteLog(l.id), true);
                     if (deleted) {
                       setAllLogs((current) =>
                         current.filter((log) => log.id !== l.id)
@@ -1179,11 +1180,11 @@ function TasksView({
   const submit = async () => {
     if (!canAdd) return;
 
-    const task = await addTaskToSupabase(
+    const task = userId ? await addTaskToSupabase(
       userId,
       title.trim(),
       parseDueInput(due),
-    );
+    ) : addTask(title.trim(), parseDueInput(due));
 
     if (!task) return;
 
@@ -1324,10 +1325,10 @@ function TaskRow({ task, now, userId, onChanged }: { task: Task; now: number;use
       <button
         onClick={async () => {
           const completed = !task.completed;
-          const success = await updateTaskInSupabase(userId, task.id, {
+          const success = userId ? await updateTaskInSupabase(userId, task.id, {
             completed,
             completedAt: completed ? Date.now() : null,
-          });
+          }) : (toggleTask(task.id), true);
           if (success) onChanged();
         }}
         aria-label={task.completed ? `Reopen ${task.title}` : `Complete ${task.title}`}
@@ -1358,7 +1359,7 @@ function TaskRow({ task, now, userId, onChanged }: { task: Task; now: number;use
 
       <button
         onClick={async () => {
-          const success = await deleteTaskFromSupabase(userId, task.id);
+          const success = userId ? await deleteTaskFromSupabase(userId, task.id) : (deleteTask(task.id), true);
           if (success) onChanged();
         }}
         className="shrink-0 font-mono text-[10px] uppercase tracking-[0.16em] text-ink-soft"
@@ -1386,6 +1387,7 @@ function SettingsView({
   onReminderChange: (enabled: boolean) => void;
 }) {
   const user = useAuth();
+  const isGuest = useGuestMode();
   const [draft, setDraft] = useState(name);
   const [saved, setSaved] = useState(false);
   const [permission, setPermission] = useState<string>(() =>
@@ -1528,6 +1530,7 @@ function SettingsView({
             </p>
           )}
         </div>
+        {!isGuest && (
         <div className="glass rounded-[16px] p-4 ring-1 ring-white/70">
           <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-lamplight">
             Account
@@ -1557,6 +1560,8 @@ function SettingsView({
             Log out
           </button>
         </div>
+
+        )}        {!isGuest && (
         <div className="glass rounded-[16px] p-4 ring-1 ring-white/70">
           <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-lamplight">
             Deadline reminders
@@ -1594,6 +1599,8 @@ function SettingsView({
           </p>
         </div>
 
+
+        )}        {!isGuest && (
         <div className="glass rounded-[16px] p-4 ring-1 ring-white/70">
           <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-lamplight">
             Your data
@@ -1628,6 +1635,7 @@ function SettingsView({
             )}
           </div>
         </div>
+        )}
       </section>
 
       <div className="mt-3 flex justify-center gap-2">
@@ -1637,13 +1645,11 @@ function SettingsView({
         >
           Back to diary
         </button>
-        <button
-          type="button"
-          onClick={onLogout}
-          className="lamplit-button lamplit-button:hover lamplit-button:active rounded-full bg-white/55 px-5 py-2.5 text-[13px] font-medium text-ink ring-1 ring-ink/10 backdrop-blur-md transition-colors hover:bg-white/85"
-        >
-          Log out
-        </button>
+        {isGuest ? (
+          <button type="button" onClick={onLogout} className="lamplit-button rounded-full bg-white/55 px-5 py-2.5 text-[13px] font-medium text-ink ring-1 ring-ink/10">Exit Guest Mode</button>
+        ) : (
+          <button type="button" onClick={onLogout} className="lamplit-button rounded-full bg-white/55 px-5 py-2.5 text-[13px] font-medium text-ink ring-1 ring-ink/10">Log out</button>
+        )}
       </div>
     </>
   );
@@ -1871,7 +1877,7 @@ function PageView({
               return;
             }
             deletePage(page.id);
-            void deletePageFromSupabase(userId, page.id);
+            if (userId) void deletePageFromSupabase(userId, page.id);
             onDeleted();
           }}
           className="ml-auto rounded-full bg-white/40 px-4 py-2 text-[12px] font-medium text-ink-soft ring-1 ring-ink/10 backdrop-blur-md transition-colors hover:bg-ink/10"
