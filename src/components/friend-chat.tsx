@@ -974,8 +974,8 @@ function formatMessageTimestamp(timestamp?: string): string {
   }
   if (elapsedDays <= 7) return `${elapsedDays} days ago`;
   if (elapsedDays <= 28) return `${Math.floor(elapsedDays / 7)} weeks ago`;
-  if (elapsedDays <= 365) return `${Math.floor(elapsedDays / 30.4375)} months ago`;
-  return `${Math.floor(elapsedDays / 365.25)} years ago`;
+  if (elapsedDays <= 365) return `${Math.max(1, Math.floor(elapsedDays / 30))} months ago`;
+  return `${Math.max(1, Math.floor(elapsedDays / 365))} years ago`;
 }
 
 function Bubble({ role, text, timestamp }: { role: string; text: string; timestamp?: string }) {
