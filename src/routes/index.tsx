@@ -19,6 +19,7 @@ import {
   createPage,
   updatePage,
   setPageFontSize,
+  setPageFontColor,
   renamePage,
   deletePage,
   syncPages,
@@ -38,8 +39,8 @@ import {
   syncTrackers,
   addTrackerToSupabase,
   addTracker,
-  updateTrackerName,
-  updateTrackerNameInSupabase,
+  updateTrackerDetails,
+  updateTrackerDetailsInSupabase,
   deleteTrackerFromSupabase,
   deleteTracker,
   syncTrackerProgress,
@@ -663,6 +664,10 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
   const [editingTrackerName, setEditingTrackerName] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [trackerSearchOpen, setTrackerSearchOpen] = useState(false);
+  const [trackerSearchQuery, setTrackerSearchQuery] = useState("");
+  const [editingTrackerTarget, setEditingTrackerTarget] = useState("1");
+  const [editingTrackerUnit, setEditingTrackerUnit] = useState("");
 
   const today = todayKey();
   const [allLogs, setAllLogs] = useState<LogEntry[]>(() => getLogs());
@@ -799,6 +804,9 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
   }, [userId]);
 
   const trackers = allTrackers;
+  const filteredTrackers = trackers.filter((tracker) =>
+    tracker.name.toLowerCase().includes(trackerSearchQuery.trim().toLowerCase()),
+  );
   const progress = allProgress[date] ?? {};
   const week = lastDays(date, 7);
   const progressMap = allProgress;
@@ -816,16 +824,22 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
     onChanged();
   };
 
-  const saveTrackerName = async (tracker: Tracker) => {
+  const saveTrackerDetails = async (tracker: Tracker) => {
     const nextName = editingTrackerName.trim();
+    const nextTarget = Math.max(1, Math.round(Number(editingTrackerTarget) || 1));
+    const nextUnit = editingTrackerUnit.trim();
     if (!nextName) return;
     const saved = userId
-      ? await updateTrackerNameInSupabase(userId, tracker.id, nextName)
-      : (updateTrackerName(tracker.id, nextName), true);
+      ? await updateTrackerDetailsInSupabase(userId, tracker.id, nextName, nextTarget, nextUnit)
+      : (updateTrackerDetails(tracker.id, nextName, nextTarget, nextUnit), true);
     if (saved) {
-      setAllTrackers((current) => current.map((item) => item.id === tracker.id ? { ...item, name: nextName } : item));
+      setAllTrackers((current) => current.map((item) =>
+        item.id === tracker.id ? { ...item, name: nextName, target: nextTarget, unit: nextUnit } : item,
+      ));
       setEditingTrackerId(null);
       setEditingTrackerName("");
+      setEditingTrackerTarget("1");
+      setEditingTrackerUnit("");
       onChanged();
     }
   };
@@ -916,9 +930,19 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
       )}
 
       <section className="mt-4 flex-1 min-h-0 overflow-y-auto pb-2">
-        <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-lamplight">
-          Tracked actions
-        </p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-lamplight">Tracked actions</p>
+          <button type="button" onClick={() => { setTrackerSearchOpen((open) => !open); setTrackerSearchQuery(""); }}
+            aria-label={trackerSearchOpen ? "Close action search" : "Search action titles"}
+            className="grid size-8 place-items-center rounded-full bg-white/60 text-ink-soft ring-1 ring-ink/10 hover:text-ink">
+            <Search className="size-4" />
+          </button>
+        </div>
+        {trackerSearchOpen && (
+          <input autoFocus value={trackerSearchQuery} onChange={(event) => setTrackerSearchQuery(event.target.value)}
+            placeholder="Search action titles…" aria-label="Search action titles"
+            className="mt-2 w-full rounded-xl bg-white/70 px-4 py-2.5 font-sans text-[13px] text-ink ring-1 ring-ink/10 placeholder:text-ink-soft/60 focus:outline-none focus:ring-2 focus:ring-lamplight/40" />
+        )}
 
         <div className="mt-2 space-y-2">
           {trackers.length === 0 && !addingTracker && (
@@ -928,7 +952,10 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
             </p>
           )}
 
-          {trackers.map((t) => {
+          {filteredTrackers.length === 0 && trackers.length > 0 && (
+            <p className="font-sans text-[13px] text-ink-soft">No action titles match your search.</p>
+          )}
+          {filteredTrackers.map((t) => {
             const value = progress[t.id] ?? 0;
             const pct = Math.min(100, Math.round((value / t.target) * 100));
             return (
@@ -936,15 +963,37 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
                 <div className="flex items-center gap-3">
                   <div className="min-w-0 flex-1">
                     {editingTrackerId === t.id ? (
-                      <form onSubmit={(event) => { event.preventDefault(); void saveTrackerName(t); }} className="flex items-center gap-2">
-                        <input autoFocus value={editingTrackerName} onChange={(event) => setEditingTrackerName(event.target.value)} aria-label={`Rename ${t.name}`} className="min-w-0 flex-1 rounded-lg bg-white/70 px-2 py-1 font-sans text-[17px] font-extrabold tracking-tight text-ink ring-1 ring-ink/15 focus:outline-none" />
-                        <button type="submit" className="font-mono text-[10px] uppercase text-lamplight">Save</button>
-                        <button type="button" onClick={() => { setEditingTrackerId(null); setEditingTrackerName(""); }} className="font-mono text-[10px] uppercase text-ink-soft">Cancel</button>
+                      <form onSubmit={(event) => { event.preventDefault(); void saveTrackerDetails(t); }} className="space-y-2">
+                        <input autoFocus value={editingTrackerName} onChange={(event) => setEditingTrackerName(event.target.value)}
+                          aria-label={`Action title for ${t.name}`}
+                          className="w-full rounded-lg bg-white/70 px-2 py-1.5 font-sans text-[16px] font-extrabold tracking-tight text-ink ring-1 ring-ink/15 focus:outline-none" />
+                        <div className="flex items-center gap-2">
+                          <label className="font-mono text-[9px] uppercase text-ink-soft">Goal</label>
+                          <input type="number" min="1" step="1" value={editingTrackerTarget}
+                            onChange={(event) => setEditingTrackerTarget(event.target.value)}
+                            aria-label={`Goal for ${t.name}`}
+                            className="w-20 rounded-lg bg-white/70 px-2 py-1.5 font-mono text-[12px] text-ink ring-1 ring-ink/15 focus:outline-none" />
+                          <input value={editingTrackerUnit} onChange={(event) => setEditingTrackerUnit(event.target.value)}
+                            aria-label={`Goal unit for ${t.name}`} placeholder="unit"
+                            className="min-w-0 flex-1 rounded-lg bg-white/70 px-2 py-1.5 font-mono text-[12px] text-ink ring-1 ring-ink/15 focus:outline-none" />
+                        </div>
+                        <div className="flex items-center gap-3">
+                          <button type="submit" className="font-mono text-[10px] uppercase text-lamplight">Save</button>
+                          <button type="button" onClick={() => { setEditingTrackerId(null); setEditingTrackerName(""); }}
+                            className="font-mono text-[10px] uppercase text-ink-soft">Cancel</button>
+                        </div>
                       </form>
                     ) : (
                       <div className="flex items-center gap-2">
                         <p className="truncate font-sans text-[18px] font-extrabold tracking-tight text-ink">{t.name}</p>
-                        <button type="button" onClick={() => { setEditingTrackerId(t.id); setEditingTrackerName(t.name); }} aria-label={`Rename action ${t.name}`} className="shrink-0 text-ink-soft hover:text-ink"><Pencil className="size-3.5" /></button>
+                        <button type="button" onClick={() => {
+                          setEditingTrackerId(t.id);
+                          setEditingTrackerName(t.name);
+                          setEditingTrackerTarget(String(t.target));
+                          setEditingTrackerUnit(t.unit);
+                        }} aria-label={`Edit action ${t.name} and its goal`} className="shrink-0 text-ink-soft hover:text-ink">
+                          <Pencil className="size-3.5" />
+                        </button>
                       </div>
                     )}
                     <p className="font-mono text-[10px] text-ink-soft">
@@ -1766,6 +1815,7 @@ function PageView({
   const [updatedAt, setUpdatedAt] = useState(page.updatedAt);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [fontSize, setFontSize] = useState(page.fontSize ?? 20);
+  const [fontColor, setFontColor] = useState(page.fontColor ?? "#514338");
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
 
@@ -1773,6 +1823,7 @@ function PageView({
     setTitle(page.title);
     setUpdatedAt(page.updatedAt);
     setFontSize(page.fontSize ?? 20);
+    setFontColor(page.fontColor ?? "#514338");
     if (editorRef.current) editorRef.current.innerHTML = toHtml(page.content);
   }, [page.id]);
 
@@ -1803,6 +1854,13 @@ function PageView({
     }
     onChanged();
   };
+  const changeFontColor = (nextColor: string) => {
+    setFontColor(nextColor);
+    const saved = setPageFontColor(page.id, nextColor);
+    if (saved && userId) void syncPage(userId, saved);
+    onChanged();
+  };
+
   const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
     e.preventDefault();
 
@@ -1869,6 +1927,15 @@ function PageView({
             <ToolButton label="Numbered list" onClick={() => format("insertOrderedList")}>
               <span className="font-sans text-[12px]">1.</span>
             </ToolButton>
+            <div className="flex items-center gap-1.5 border-l border-line pl-2">
+              <span className="font-mono text-[9px] uppercase tracking-wide text-ink-soft">Color</span>
+              {["#514338", "#8C4A3C", "#9A5B70", "#526B83", "#795A8A"].map((color) => (
+                <button key={color} type="button" onClick={() => changeFontColor(color)}
+                  aria-label={`Set diary text color to ${color}`} aria-pressed={fontColor === color}
+                  className={`size-5 rounded-full border-2 ${fontColor === color ? "border-ink ring-1 ring-ink/30" : "border-white/80"}`}
+                  style={{ backgroundColor: color }} />
+              ))}
+            </div>
             <div className="ml-auto flex items-center gap-1.5">
               <ToolButton label="Smaller text" onClick={() => changeSize(fontSize - 2)}>
                 <span className="font-serif text-[12px]">A</span>
@@ -1890,8 +1957,8 @@ function PageView({
               onInput={(e) => handleChange(e.currentTarget.innerHTML)}
               data-placeholder="What stayed with you?"
               aria-label="Page content"
-              style={{ fontSize: `${fontSize}px` }}
-              className="diary-editor min-h-0 w-full flex-1 overflow-y-auto bg-transparent font-serif font-medium leading-[46px] text-ink focus:outline-none"
+              style={{ fontSize: `${fontSize}px`, color: fontColor }}
+              className="diary-editor min-h-0 w-full flex-1 overflow-y-auto bg-transparent font-serif font-medium leading-[46px] focus:outline-none"
             />
           </div>
         </div>
@@ -2283,13 +2350,19 @@ function StatsView() {
               const week = averageOver(t.id, t.target, days7);
               const month = averageOver(t.id, t.target, days30);
               const streak = streakFor(t.id, t.target);
+              const allTimeTotal = Object.values(progress).reduce((sum, day) => sum + (day[t.id] ?? 0), 0);
               return (
                 <article key={t.id} className="glass rounded-[20px] p-4 ring-1 ring-white/70">
                   <div className="flex items-baseline justify-between gap-2">
                     <h3 className="font-serif text-[18px] font-semibold text-ink">{t.name}</h3>
-                    <p className="font-mono text-[11px] text-ink-soft">
-                      {progress[today]?.[t.id] ?? 0} / {t.target} {t.unit}
-                    </p>
+                    <div className="text-right">
+                      <p className="font-mono text-[11px] text-ink-soft">
+                        {progress[today]?.[t.id] ?? 0} / {t.target} {t.unit}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[9px] uppercase tracking-wide text-ink-soft/75">
+                        {allTimeTotal} total completed
+                      </p>
+                    </div>
                   </div>
 
                   <div className="mt-2.5 flex h-10 items-end gap-[3px]" aria-hidden>
