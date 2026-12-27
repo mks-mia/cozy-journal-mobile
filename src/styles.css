@@ -425,7 +425,7 @@
 }
 @keyframes task-shard-scatter {
   0% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(0deg); }
-  100% { opacity: 0; transform: translate(-50%, -50%) scale(.15) rotate(150deg); }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--shard-x)), calc(-50% + var(--shard-y))) scale(.15) rotate(150deg); }
 }
 @keyframes task-burst-ring {
   0% { opacity: .9; width: 12px; height: 12px; }
