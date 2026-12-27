@@ -764,6 +764,7 @@ export type DiaryPage = {
   createdAt: number;
   updatedAt: number;
   fontSize?: number;
+  fontColor?: string;
 };
 
 const PAGE_KEY = "lamplit.diary.pages.v1";
@@ -856,6 +857,17 @@ export function setPageFontSize(id: string, fontSize: number): DiaryPage | undef
   return saved;
 }
 
+export function setPageFontColor(id: string, fontColor: string): DiaryPage | undefined {
+  let saved: DiaryPage | undefined;
+  const pages = loadPages().map((p) => {
+    if (p.id !== id) return p;
+    saved = { ...p, fontColor };
+    return saved;
+  });
+  savePages(pages);
+  return saved;
+}
+
 export function renamePage(id: string, title: string): DiaryPage | undefined {
   const clean = title.trim();
   let saved: DiaryPage | undefined;
@@ -885,6 +897,7 @@ function pageToRow(page: DiaryPage, userId: string) {
     created_at: new Date(page.createdAt).toISOString(),
     updated_at: new Date(page.updatedAt).toISOString(),
     font_size: page.fontSize ?? null,
+    font_color: page.fontColor ?? "#514338",
   };
 }
 
@@ -895,6 +908,7 @@ function rowToPage(row: {
   created_at: string;
   updated_at: string;
   font_size: number | null;
+  font_color?: string | null;
 }): DiaryPage {
   return {
     id: row.id,
@@ -903,6 +917,7 @@ function rowToPage(row: {
     createdAt: new Date(row.created_at).getTime(),
     updatedAt: new Date(row.updated_at).getTime(),
     ...(row.font_size !== null ? { fontSize: row.font_size } : {}),
+    ...(row.font_color ? { fontColor: row.font_color } : {}),
   };
 }
 
@@ -1310,6 +1325,31 @@ export async function updateTrackerNameInSupabase(userId: string, id: string, na
     return false;
   }
   updateTrackerName(id, nextName);
+  return true;
+}
+
+export function updateTrackerDetails(id: string, name: string, target: number, unit: string) {
+  const nextName = name.trim();
+  if (!nextName) return;
+  writeJSON(TRACKER_KEY, getTrackers().map((tracker) =>
+    tracker.id === id
+      ? { ...tracker, name: nextName, target: Math.max(1, Math.round(target) || 1), unit: unit.trim() }
+      : tracker,
+  ));
+}
+
+export async function updateTrackerDetailsInSupabase(
+  userId: string, id: string, name: string, target: number, unit: string,
+): Promise<boolean> {
+  const nextName = name.trim();
+  if (!nextName) return false;
+  const updates = { name: nextName, target: Math.max(1, Math.round(target) || 1), unit: unit.trim() };
+  const { error } = await supabase.from("trackers").update(updates).eq("id", id).eq("user_id", userId);
+  if (error) {
+    console.error("Failed to update tracker details:", error);
+    return false;
+  }
+  updateTrackerDetails(id, updates.name, updates.target, updates.unit);
   return true;
 }
 
