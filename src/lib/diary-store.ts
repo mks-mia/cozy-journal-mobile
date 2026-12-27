@@ -1291,6 +1291,28 @@ export async function addTrackerToSupabase(
   return tracker;
 }
 
+export function updateTrackerName(id: string, name: string) {
+  const nextName = name.trim();
+  if (!nextName) return;
+  writeJSON(TRACKER_KEY, getTrackers().map((tracker) => tracker.id === id ? { ...tracker, name: nextName } : tracker));
+}
+
+export async function updateTrackerNameInSupabase(userId: string, id: string, name: string): Promise<boolean> {
+  const nextName = name.trim();
+  if (!nextName) return false;
+  const { error } = await supabase
+    .from("trackers")
+    .update({ name: nextName })
+    .eq("id", id)
+    .eq("user_id", userId);
+  if (error) {
+    console.error("Failed to rename tracker:", error);
+    return false;
+  }
+  updateTrackerName(id, nextName);
+  return true;
+}
+
 export function deleteTracker(id: string) {
   writeJSON(
     TRACKER_KEY,
