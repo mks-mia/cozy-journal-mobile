@@ -820,18 +820,29 @@ function ChatWindow({
     });
   }, [messages, status]);
 
-  const submit = () => {
+  const submit = async () => {
     const text = input.trim();
 
     if (!text || busy || historyLoading || !user) return;
 
     setError(null);
 
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+
+    if (sessionError || !accessToken) {
+      setError("Your session has expired. Please sign in again.");
+      return;
+    }
+
     if (messages.length === 0) {
       onFirstMessage(text);
     }
 
-    void sendMessage({ text });
+    void sendMessage(
+      { text },
+      { body: { accessToken } },
+    );
     setInput("");
     inputRef.current?.focus();
   };
