@@ -3,7 +3,7 @@ import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { useAuth } from "../components/auth";
+import { useAuth, useGuestMode } from "../components/auth";
 import { createClient } from "../lib/supabase";
 import { dueMindfulPhrase,markMindfulShown, markMindfulShownInSupabase, syncMindfulShown, } from "../lib/diary-store";
 import { ChevronDown } from "lucide-react";
@@ -22,6 +22,144 @@ const newSession = (): Session => ({
 });
 
 export function FriendChat({ name }: { name: string }) {
+  const user = useAuth();
+  const isGuest = useGuestMode();
+  if (isGuest) return <GuestFriendChat name={name} />;
+  return <RegisteredFriendChat name={name} />;
+}
+
+
+const GUEST_SESSIONS = "lamplit.chat.sessions.v1.guest";
+const guestMessagesKey = (id: string) => "lamplit.chat.messages.v1.guest." + id;
+const guestMessageTimesKey = (id: string) => "lamplit.chat.message-times.v1.guest." + id;
+
+function GuestFriendChat({ name }: { name: string }) {
+  const [sessions, setSessions] = useState<Session[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(GUEST_SESSIONS) ?? "[]") as Session[];
+      return saved.length ? saved : [newSession()];
+    } catch { return [newSession()]; }
+  });
+  const [activeId, setActiveId] = useState(() => sessions[0]?.id ?? "");
+  const [listOpen, setListOpen] = useState(false);
+  const active = sessions.find((item) => item.id === activeId) ?? sessions[0];
+
+  useEffect(() => { localStorage.setItem(GUEST_SESSIONS, JSON.stringify(sessions)); }, [sessions]);
+
+  const startChat = () => {
+    const next = newSession();
+    setSessions((old) => [next, ...old]);
+    setActiveId(next.id);
+    setListOpen(false);
+  };
+  const titleFor = (id: string, value: string) => {
+    setSessions((old) => old.map((item) => item.id === id && item.title === "New chat" ? { ...item, title: value.slice(0, 34) } : item));
+  };
+  const removeSession = (id: string) => {
+    localStorage.removeItem(guestMessagesKey(id));
+    localStorage.removeItem(guestMessageTimesKey(id));
+    const remaining = sessions.filter((item) => item.id !== id);
+    if (remaining.length) {
+      setSessions(remaining);
+      if (activeId === id) setActiveId(remaining[0]!.id);
+    } else {
+      const next = newSession();
+      setSessions([next]);
+      setActiveId(next.id);
+    }
+  };
+
+  return <section className="relative mt-4 flex min-h-0 flex-1 flex-col">
+    <div className="flex items-center justify-between">
+      <div><h2 className="font-serif text-[22px] leading-none text-ink">Lumen</h2><p className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-ink-soft">a friend to talk to</p></div>
+      <div className="flex items-center gap-1.5">
+        <button onClick={() => setListOpen((v) => !v)} className="rounded-full bg-white/55 px-3.5 py-2 text-[12px] font-medium text-ink-soft ring-1 ring-ink/10">Chats</button>
+        <button onClick={startChat} className="rounded-full bg-ink px-3.5 py-2 text-[12px] font-medium text-vellum">New</button>
+      </div>
+    </div>
+    {listOpen && <ul className="glass mt-3 space-y-1 rounded-2xl p-2 ring-1 ring-white/70">{sessions.map((item) => <li key={item.id} className="flex items-center gap-1">
+      <button onClick={() => { setActiveId(item.id); setListOpen(false); }} className={`flex-1 truncate rounded-xl px-3 py-2 text-left text-[13px] ${item.id === active?.id ? "bg-ink text-vellum" : "text-ink-soft hover:bg-white/70"}`}>{item.title}</button>
+      <button onClick={() => removeSession(item.id)} aria-label="Delete chat" className="rounded-xl px-2.5 py-2 font-mono text-[11px] text-ink-soft">✕</button>
+    </li>)}</ul>}
+    {active && <GuestChatWindow key={active.id} sessionId={active.id} name={name} onFirstMessage={(value) => titleFor(active.id, value)} />}
+  </section>;
+}
+
+function GuestChatWindow({ sessionId, name, onFirstMessage }: { sessionId: string; name: string; onFirstMessage: (value: string) => void }) {
+  const [input, setInput] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [messageTimes, setMessageTimes] = useState<Record<string, string>>({});
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const transport = useMemo(() => new DefaultChatTransport({ api: "/api/chat", body: { name } }), [name]);
+  const { messages, setMessages, sendMessage, status } = useChat({
+    id: sessionId, transport,
+    onError: (chatError) => setError(chatError.message || "Something went wrong."),
+  });
+  const busy = status === "submitted" || status === "streaming";
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(guestMessagesKey(sessionId));
+      const savedTimes = localStorage.getItem(guestMessageTimesKey(sessionId));
+      setMessageTimes(savedTimes ? JSON.parse(savedTimes) as Record<string, string> : {});
+      setMessages(raw ? JSON.parse(raw) as UIMessage[] : []);
+    } catch { setMessages([]); }
+    setHistoryLoading(false);
+    inputRef.current?.focus();
+  }, [sessionId, setMessages]);
+
+  useEffect(() => {
+    if (!historyLoading && !busy) localStorage.setItem(guestMessagesKey(sessionId), JSON.stringify(messages));
+  }, [messages, historyLoading, busy, sessionId]);
+
+  useEffect(() => {
+    if (historyLoading || messages.length === 0) return;
+    const next = { ...messageTimes };
+    let changed = false;
+    for (const message of messages) {
+      if (!next[message.id]) {
+        next[message.id] = new Date().toISOString();
+        changed = true;
+      }
+    }
+    if (changed) {
+      setMessageTimes(next);
+      localStorage.setItem(guestMessageTimesKey(sessionId), JSON.stringify(next));
+    }
+  }, [messages, historyLoading, sessionId, messageTimes]);
+
+  useEffect(() => {
+    boxRef.current?.scrollTo({ top: boxRef.current.scrollHeight, behavior: "smooth" });
+  }, [messages, status]);
+
+  const submit = () => {
+    const value = input.trim();
+    if (!value || busy || historyLoading) return;
+    setError(null);
+    if (!messages.length) onFirstMessage(value);
+    void sendMessage({ text: value });
+    setInput("");
+    inputRef.current?.focus();
+  };
+
+  return <>
+    <div ref={boxRef} className="glass mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain touch-pan-y rounded-3xl p-4 ring-1 ring-white/70 [ -webkit-overflow-scrolling:touch ]">
+      {historyLoading && <p className="mt-6 text-center text-[13px] text-ink-soft">Loading conversation…</p>}
+      {!historyLoading && !messages.length && <p className="mt-6 text-center font-serif text-[17px] leading-relaxed text-ink-soft">Hey{name ? " " + name : ""} — how&apos;s your day going?</p>}
+      {messages.map((message: UIMessage) => <Bubble key={message.id} role={message.role} text={textOf(message)} timestamp={messageTimes[message.id]} />)}
+      {busy && <ThinkingIndicator />}
+      {error && <p className="rounded-2xl bg-alert/10 px-3 py-2 text-[12px] text-alert">{error}</p>}
+    </div>
+    <div className="glass mt-3 flex items-end gap-2 rounded-3xl p-2 ring-1 ring-white/70">
+      <textarea ref={inputRef} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } }} rows={1} placeholder="Say something…" disabled={historyLoading} className="max-h-28 flex-1 resize-none bg-transparent px-3 py-2.5 text-[15px] leading-relaxed text-ink outline-none placeholder:text-ink-soft/60" />
+      <button onClick={submit} disabled={busy || historyLoading || !input.trim()} className="rounded-full bg-ink px-4 py-2.5 text-[13px] font-medium text-vellum transition-opacity disabled:opacity-40">{busy ? "…" : "Send"}</button>
+    </div>
+  </>;
+}
+
+function RegisteredFriendChat({ name }: { name: string }) {
   const user = useAuth();
   const [mindfulSynced, setMindfulSynced] = useState(false);
 
@@ -386,6 +524,7 @@ function ChatWindow({
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [messageTimes, setMessageTimes] = useState<Record<string, string>>({});
 
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [showScrollButton, setShowScrollButton] = useState(false);
@@ -463,7 +602,7 @@ function ChatWindow({
 
       const { data, error: loadError } = await supabase
         .from("chat_messages")
-        .select("id, client_message_id, role, content")
+        .select("id, client_message_id, role, content, created_at")
         .eq("user_id", user.id)
         .eq("session_id", sessionId)
         .order("created_at", { ascending: true });
@@ -478,7 +617,11 @@ function ChatWindow({
           (data ?? []).map((row) => row.client_message_id ?? row.id),
         );
 
-        const loadedMessages = (data ?? []).map((row) => ({
+        const loadedRows = data ?? [];
+        setMessageTimes(Object.fromEntries(
+          loadedRows.map((row) => [row.client_message_id ?? row.id, row.created_at]),
+        ));
+        const loadedMessages = loadedRows.map((row) => ({
           id: row.client_message_id ?? row.id,
           role: row.role as "user" | "assistant",
           parts: [{ type: "text" as const, text: row.content }],
@@ -521,6 +664,7 @@ function ChatWindow({
             user_id: string;
             role: "user" | "assistant";
             content: string;
+            created_at: string;
           };
 
           // Only accept messages belonging to this account.
@@ -534,11 +678,9 @@ function ChatWindow({
             parts: [{ type: "text", text: row.content }],
           };
 
+          setMessageTimes((previous) => ({ ...previous, [messageId]: row.created_at }));
           setMessages((previous) => {
-            if (previous.some((message) => message.id === messageId)){
-              return previous;
-            }
-
+            if (previous.some((message) => message.id === messageId)) return previous;
             return [...previous, incoming];
           });
 
@@ -606,6 +748,10 @@ function ChatWindow({
           console.error("Failed to save chat message:", saveError.message);
         } else {
           savedMessageIds.current.add(message.id);
+          setMessageTimes((previous) => ({
+            ...previous,
+            [message.id]: new Date().toISOString(),
+          }));
         }
       }
     }
@@ -674,18 +820,29 @@ function ChatWindow({
     });
   }, [messages, status]);
 
-  const submit = () => {
+  const submit = async () => {
     const text = input.trim();
 
     if (!text || busy || historyLoading || !user) return;
 
     setError(null);
 
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+
+    if (sessionError || !accessToken) {
+      setError("Your session has expired. Please sign in again.");
+      return;
+    }
+
     if (messages.length === 0) {
       onFirstMessage(text);
     }
 
-    void sendMessage({ text });
+    void sendMessage(
+      { text },
+      { body: { accessToken } },
+    );
     setInput("");
     inputRef.current?.focus();
   };
@@ -720,10 +877,11 @@ function ChatWindow({
             key={message.id}
             role={message.role}
             text={textOf(message)}
+            timestamp={messageTimes[message.id]}
           />
         ))}
 
-        {status === "submitted" && <Bubble role="assistant" text="…" />}
+        {busy && <ThinkingIndicator />}
 
         {error && (
           <p className="rounded-2xl bg-alert/10 px-3 py-2 text-[12px] text-alert">
@@ -812,13 +970,43 @@ function linkify(text: string, mine: boolean) {
   });
 }
 
-function Bubble({ role, text }: { role: string; text: string }) {
+function formatMessageTimestamp(timestamp?: string): string {
+  if (!timestamp) return "";
+  const messageDate = new Date(timestamp);
+  if (Number.isNaN(messageDate.getTime())) return "";
+  const elapsedDays = Math.floor(Math.max(0, Date.now() - messageDate.getTime()) / 86_400_000);
+  if (elapsedDays <= 2) {
+    return new Intl.DateTimeFormat(undefined, {
+      month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+    }).format(messageDate);
+  }
+  if (elapsedDays <= 7) return `${elapsedDays} days ago`;
+  if (elapsedDays <= 28) {
+    const weeks = Math.floor(elapsedDays / 7);
+    return `${weeks} ${weeks === 1 ? "week" : "weeks"} ago`;
+  }
+  if (elapsedDays <= 365) {
+    const months = Math.max(1, Math.floor(elapsedDays / 30));
+    return `${months} ${months === 1 ? "month" : "months"} ago`;
+  }
+  const years = Math.max(1, Math.floor(elapsedDays / 365));
+  return `${years} ${years === 1 ? "year" : "years"} ago`;
+}
+
+function ThinkingIndicator() {
+  return <div className="flex w-fit items-center gap-2 rounded-2xl bg-white/55 px-3.5 py-2.5 ring-1 ring-ink/5" aria-label="Lumen is thinking">
+    <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-soft">Lumen is thinking</span>
+    <span className="flex items-center gap-1"><i className="thinking-dot"/><i className="thinking-dot thinking-dot-delay-1"/><i className="thinking-dot thinking-dot-delay-2"/></span>
+  </div>;
+}
+function Bubble({ role, text, timestamp }: { role: string; text: string; timestamp?: string | undefined }) {
   if (!text) return null;
 
   const mine = role === "user";
+  const timeLabel = formatMessageTimestamp(timestamp);
 
   return (
-    <div className={mine ? "flex justify-end" : "flex justify-start"}>
+    <div className={`flex flex-col ${mine ? "items-end" : "items-start"}`}>
       <p
         className={`max-w-[82%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-[15px] leading-relaxed ${
           mine
@@ -828,6 +1016,9 @@ function Bubble({ role, text }: { role: string; text: string }) {
       >
         {linkify(text, mine)}
       </p>
+      {timeLabel && (
+        <span className="mt-1 px-1 font-mono text-[9px] text-ink-soft/75">{timeLabel}</span>
+      )}
     </div>
   );
 }

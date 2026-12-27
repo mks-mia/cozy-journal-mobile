@@ -393,3 +393,9 @@
   transform: scale(0.97);
   opacity: 0.8;
 }
+.thinking-dot{display:block;width:6px;height:6px;border-radius:999px;background:var(--ink-soft);animation:thinking-pulse 1s ease-in-out infinite}
+.thinking-dot-delay-1{animation-delay:160ms}.thinking-dot-delay-2{animation-delay:320ms}
+@keyframes thinking-pulse{0%,60%,100%{opacity:.35;transform:translateY(0) scale(.82)}30%{opacity:1;transform:translateY(-4px) scale(1)}}
+.task-pop-message{animation:task-pop .38s cubic-bezier(.2,.9,.25,1.35) both}
+@keyframes task-pop{0%{opacity:0;transform:scale(.35)}75%{opacity:1;transform:scale(1.12)}100%{opacity:1;transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){.thinking-dot,.task-pop-message{animation:none}}
