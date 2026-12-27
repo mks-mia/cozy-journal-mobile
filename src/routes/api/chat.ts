@@ -45,8 +45,8 @@ const systemPrompt = (name: string, personalContext?: PersonalContext) => {
 };
 
 async function loadPersonalContext(accessToken: string): Promise<PersonalContext> {
-  const supabaseUrl = process.env["VITE_PUBLIC_SUPABASE_URL"];
-  const supabaseKey = process.env["VITE_PUBLIC_SUPABASE_PUBLISHABLE_KEY"];
+  const supabaseUrl = import.meta.env["VITE_PUBLIC_SUPABASE_URL"];
+  const supabaseKey = import.meta.env["VITE_PUBLIC_SUPABASE_PUBLISHABLE_KEY"];
 
   if (!supabaseUrl || !supabaseKey) {
     throw new Error("Supabase is not configured on the server.");
