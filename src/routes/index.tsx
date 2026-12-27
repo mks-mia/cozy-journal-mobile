@@ -168,17 +168,11 @@ function DiaryApp() {
     );
   }, []);
   useEffect(() => {
-    if (!userId) return;
-
     let cancelled = false;
 
     const loadMindfulNotification = async () => {
       if (userId) await syncMindfulNotified(userId);
-      else setMindfulSynced(true);
-
-      if (!cancelled) {
-        setMindfulSynced(true);
-      }
+      if (!cancelled) setMindfulSynced(true);
     };
 
     void loadMindfulNotification();
@@ -462,7 +456,7 @@ function DiaryApp() {
                                                                         : "min-h-dvh"
                                                                     }`}
       >
-        <Header name={name} onHome={() => go("pages")} onSettings={() => go("settings")} />
+        <Header name={name} isGuest={isGuest} onHome={() => go("pages")} onSettings={() => go("settings")} />
 
         {remindersEnabled && !bannerDismissed && dueSoonCount > 0 && view !== "tasks" && (
           <DueBanner
@@ -548,10 +542,12 @@ function DiaryApp() {
 
 function Header({
   name,
+  isGuest,
   onHome,
   onSettings,
 }: {
   name: string;
+  isGuest: boolean;
   onHome: () => void;
   onSettings: () => void;
 }) {
@@ -580,13 +576,11 @@ function Header({
       </button>
 
       <div className="flex items-center gap-2">
-        <div
-          className="grid size-9 place-items-center rounded-full bg-ink text-vellum font-serif text-sm font-semibold"
-          aria-label={`Logged in as ${name}`}
-          title={name}
-        >
-          {initial}
-        </div>
+        {!isGuest && (
+          <div className="grid size-9 place-items-center rounded-full bg-ink text-vellum font-serif text-sm font-semibold" aria-label={`Logged in as ${name}`} title={name}>
+            {initial}
+          </div>
+        )}
 
         <button
           onClick={onSettings}
@@ -1747,7 +1741,7 @@ function PageView({
       const saved = updatePage(page.id, value);
       if (saved) {
         setUpdatedAt(saved.updatedAt);
-        void syncPage(userId, saved);
+        if (userId) void syncPage(userId, saved);
       }
       onChanged();
     }, 600);
