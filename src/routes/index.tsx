@@ -2,6 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CalendarIcon,BookOpen,
   NotebookPen,
+  Search,
+  Pencil,
   ListChecks,
   MessageCircleHeart,
   ChartNoAxesColumnIncreasing, } from "lucide-react";
@@ -36,6 +38,8 @@ import {
   syncTrackers,
   addTrackerToSupabase,
   addTracker,
+  updateTrackerName,
+  updateTrackerNameInSupabase,
   deleteTrackerFromSupabase,
   deleteTracker,
   syncTrackerProgress,
@@ -655,10 +659,17 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
   const [tName, setTName] = useState("");
   const [tTarget, setTTarget] = useState("");
   const [tUnit, setTUnit] = useState("");
+  const [editingTrackerId, setEditingTrackerId] = useState<string | null>(null);
+  const [editingTrackerName, setEditingTrackerName] = useState("");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
 
   const today = todayKey();
   const [allLogs, setAllLogs] = useState<LogEntry[]>(() => getLogs());
   const logs = allLogs.filter((l) => l.date === date);
+  const visibleLogs = searchQuery.trim()
+    ? allLogs.filter((l) => `${l.content} ${l.date}`.toLowerCase().includes(searchQuery.trim().toLowerCase()))
+    : logs;
   const [allTrackers, setAllTrackers] = useState<Tracker[]>(() => getTrackers());
   const [allProgress, setAllProgress] = useState<ProgressMap>(() => getProgressMap());
 
@@ -805,6 +816,20 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
     onChanged();
   };
 
+  const saveTrackerName = async (tracker: Tracker) => {
+    const nextName = editingTrackerName.trim();
+    if (!nextName) return;
+    const saved = userId
+      ? await updateTrackerNameInSupabase(userId, tracker.id, nextName)
+      : (updateTrackerName(tracker.id, nextName), true);
+    if (saved) {
+      setAllTrackers((current) => current.map((item) => item.id === tracker.id ? { ...item, name: nextName } : item));
+      setEditingTrackerId(null);
+      setEditingTrackerName("");
+      onChanged();
+    }
+  };
+
   const submitTracker = async () => {
     if (!tName.trim()) return;
 
@@ -910,9 +935,18 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
               <div key={t.id} className="glass rounded-[14px] px-4 py-3 ring-1 ring-white/70">
                 <div className="flex items-center gap-3">
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-serif text-[16px] font-semibold text-ink">
-                      {t.name}
-                    </p>
+                    {editingTrackerId === t.id ? (
+                      <form onSubmit={(event) => { event.preventDefault(); void saveTrackerName(t); }} className="flex items-center gap-2">
+                        <input autoFocus value={editingTrackerName} onChange={(event) => setEditingTrackerName(event.target.value)} aria-label={`Rename ${t.name}`} className="min-w-0 flex-1 rounded-lg bg-white/70 px-2 py-1 font-sans text-[17px] font-extrabold tracking-tight text-ink ring-1 ring-ink/15 focus:outline-none" />
+                        <button type="submit" className="font-mono text-[10px] uppercase text-lamplight">Save</button>
+                        <button type="button" onClick={() => { setEditingTrackerId(null); setEditingTrackerName(""); }} className="font-mono text-[10px] uppercase text-ink-soft">Cancel</button>
+                      </form>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <p className="truncate font-sans text-[18px] font-extrabold tracking-tight text-ink">{t.name}</p>
+                        <button type="button" onClick={() => { setEditingTrackerId(t.id); setEditingTrackerName(t.name); }} aria-label={`Rename action ${t.name}`} className="shrink-0 text-ink-soft hover:text-ink"><Pencil className="size-3.5" /></button>
+                      </div>
+                    )}
                     <p className="font-mono text-[10px] text-ink-soft">
                       {value} / {t.target}
                       {t.unit ? ` ${t.unit}` : ""} · {pct}%
@@ -1085,9 +1119,13 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
           )}
         </div>
 
-        <p className="mt-5 font-mono text-[10px] uppercase tracking-[0.16em] text-lamplight">
-          Notes
-        </p>
+        <div className="mt-5 flex items-center justify-between gap-3">
+          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-lamplight">Notes</p>
+          <button type="button" onClick={() => { setSearchOpen((open) => !open); setSearchQuery(""); }} aria-label={searchOpen ? "Close log search" : "Search action log"} className="grid size-9 place-items-center rounded-full bg-white/60 text-ink-soft ring-1 ring-ink/10 hover:text-ink"><Search className="size-4" /></button>
+        </div>
+        {searchOpen && (
+          <input autoFocus value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)} placeholder="Search all action notes…" aria-label="Search action log" className="mt-2 w-full rounded-xl bg-white/70 px-4 py-3 font-sans text-[14px] text-ink ring-1 ring-ink/10 placeholder:text-ink-soft/60 focus:outline-none focus:ring-2 focus:ring-lamplight/40" />
+        )}
 
         <form
           className="mt-2"
@@ -1115,17 +1153,20 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
         </form>
 
         <div className="mt-3 space-y-2">
-          {logs.length === 0 ? (
+          {visibleLogs.length === 0 ? (
             <p className="font-sans text-[13px] leading-relaxed text-ink-soft">
-              Nothing logged on this day yet.
+              {searchQuery.trim() ? "No matching action notes found." : "Nothing logged on this day yet."}
             </p>
           ) : (
-            logs.map((l) => (
+            visibleLogs.map((l) => (
               <div
                 key={l.id}
                 className="glass flex items-start gap-3 rounded-[14px] px-4 py-3 ring-1 ring-white/70"
               >
-                <p className="mt-[3px] shrink-0 font-mono text-[10px] text-ink-soft">{l.time}</p>
+                <div className="mt-[3px] shrink-0 text-left">
+                  <p className="font-mono text-[10px] text-ink-soft">{l.time}</p>
+                  {searchQuery.trim() && <p className="mt-1 font-mono text-[9px] text-ink-soft/70">{shortDate(l.date)}</p>}
+                </div>
                 <p className="flex-1 whitespace-pre-wrap font-serif text-[16px] font-medium leading-snug text-ink">
                   {l.content}
                 </p>
@@ -2253,14 +2294,13 @@ function StatsView() {
 
                   <div className="mt-2.5 flex h-10 items-end gap-[3px]" aria-hidden>
                     {days14.map((d) => {
-                      const p = dayPct(progress[d]?.[t.id], t.target);
+                      const actual = progress[d]?.[t.id] ?? 0;
+                      const p = dayPct(actual, t.target);
                       return (
-                        <div
-                          key={d}
-                          title={`${shortDate(d)} — ${Math.round(p * 100)}%`}
-                          className={`flex-1 rounded-sm transition-colors ${p >= 1 ? "bg-lamplight" : "bg-[#A58AB9]/25"}`}
-                          style={{ height: `${Math.max(8, p * 100)}%` }}
-                        />
+                        <div key={d} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${shortDate(d)} — ${actual} / ${t.target} ${t.unit}`}>
+                          <span className="font-mono text-[8px] leading-none text-ink-soft">{actual > 0 ? actual : ""}</span>
+                          <div className={`w-full rounded-sm transition-colors ${actual > 0 ? "bg-lamplight" : "bg-[#A58AB9]/25"}`} style={{ height: `${Math.max(3, p * 28)}px` }} />
+                        </div>
                       );
                     })}
                   </div>
