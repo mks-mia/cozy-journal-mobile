@@ -524,6 +524,7 @@ function ChatWindow({
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [messageTimes, setMessageTimes] = useState<Record<string, string>>({});
 
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [showScrollButton, setShowScrollButton] = useState(false);
@@ -616,11 +617,14 @@ function ChatWindow({
           (data ?? []).map((row) => row.client_message_id ?? row.id),
         );
 
-        const loadedMessages = (data ?? []).map((row) => ({
+        const loadedRows = data ?? [];
+        setMessageTimes(Object.fromEntries(
+          loadedRows.map((row) => [row.client_message_id ?? row.id, row.created_at]),
+        ));
+        const loadedMessages = loadedRows.map((row) => ({
           id: row.client_message_id ?? row.id,
           role: row.role as "user" | "assistant",
           parts: [{ type: "text" as const, text: row.content }],
-          createdAt: row.created_at,
         }));
         const uniqueMessages = Array.from(
           new Map(loadedMessages.map((message) => [message.id, message])).values(),
@@ -672,16 +676,11 @@ function ChatWindow({
             id: messageId,
             role: row.role,
             parts: [{ type: "text", text: row.content }],
-            createdAt: row.created_at,
           };
 
+          setMessageTimes((previous) => ({ ...previous, [messageId]: row.created_at }));
           setMessages((previous) => {
-            const existingIndex = previous.findIndex((message) => message.id === messageId);
-            if (existingIndex >= 0) {
-              return previous.map((message, index) =>
-                index === existingIndex ? { ...message, createdAt: row.created_at } : message,
-              );
-            }
+            if (previous.some((message) => message.id === messageId)) return previous;
             return [...previous, incoming];
           });
 
@@ -749,12 +748,10 @@ function ChatWindow({
           console.error("Failed to save chat message:", saveError.message);
         } else {
           savedMessageIds.current.add(message.id);
-          const savedAt = new Date().toISOString();
-          setMessages((previous) => previous.map((current) =>
-            current.id === message.id && !(current as UIMessage & { createdAt?: string }).createdAt
-              ? { ...current, createdAt: savedAt }
-              : current,
-          ));
+          setMessageTimes((previous) => ({
+            ...previous,
+            [message.id]: new Date().toISOString(),
+          }));
         }
       }
     }
@@ -869,7 +866,7 @@ function ChatWindow({
             key={message.id}
             role={message.role}
             text={textOf(message)}
-            timestamp={(message as UIMessage & { createdAt?: string }).createdAt}
+            timestamp={messageTimes[message.id]}
           />
         ))}
 
@@ -985,7 +982,7 @@ function formatMessageTimestamp(timestamp?: string): string {
   return `${years} ${years === 1 ? "year" : "years"} ago`;
 }
 
-function Bubble({ role, text, timestamp }: { role: string; text: string; timestamp?: string }) {
+function Bubble({ role, text, timestamp }: { role: string; text: string; timestamp?: string | undefined }) {
   if (!text) return null;
 
   const mine = role === "user";
