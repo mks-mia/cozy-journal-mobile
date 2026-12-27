@@ -955,6 +955,55 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
             className="mt-2 w-full rounded-xl bg-white/70 px-4 py-2.5 font-sans text-[13px] text-ink ring-1 ring-ink/10 placeholder:text-ink-soft/60 focus:outline-none focus:ring-2 focus:ring-lamplight/40" />
         )}
 
+        <div className="mt-3">
+          {addingTracker ? (
+            <form
+              className="glass rounded-[14px] p-3 ring-1 ring-white/70"
+              onSubmit={(e) => {
+                e.preventDefault();
+                submitTracker();
+              }}
+            >
+              <input
+                value={tName}
+                onChange={(e) => setTName(e.target.value)}
+                placeholder="Action — e.g. Drink water"
+                aria-label="Action name"
+                className="w-full bg-transparent px-1 font-serif text-[16px] font-medium text-ink placeholder:text-ink-soft/50 focus:outline-none"
+              />
+              <div className="mt-2.5 flex items-center gap-2 border-t border-line pt-2.5">
+                <input
+                  value={tTarget}
+                  onChange={(e) => setTTarget(e.target.value)}
+                  inputMode="numeric"
+                  placeholder="8"
+                  aria-label="Daily target"
+                  className="w-14 bg-transparent px-1 font-mono text-[12px] text-ink placeholder:text-ink-soft/50 focus:outline-none"
+                />
+                <input
+                  value={tUnit}
+                  onChange={(e) => setTUnit(e.target.value)}
+                  placeholder="glasses"
+                  aria-label="Unit (optional)"
+                  className="min-w-0 flex-1 bg-transparent px-1 font-mono text-[12px] text-ink placeholder:text-ink-soft/50 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="rounded-full bg-ink px-4 py-2 font-sans text-[13px] font-medium text-vellum"
+                >
+                  Save
+                </button>
+              </div>
+            </form>
+          ) : (
+            <button
+              onClick={() => setAddingTracker(true)}
+              className="glass w-full rounded-[14px] px-4 py-3 text-left font-mono text-[11px] uppercase tracking-[0.16em] text-ink-soft ring-1 ring-white/70"
+            >
+              + Track a daily action
+            </button>
+          )}
+        </div>
         <div className="mt-3 grid grid-cols-1 gap-4 xl:grid-cols-2">
           {trackers.length === 0 && !addingTracker && (
             <p className="font-sans text-[13px] leading-relaxed text-ink-soft">
@@ -1130,53 +1179,7 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
             );
           })}
 
-          {addingTracker ? (
-            <form
-              className="glass rounded-[14px] p-3 ring-1 ring-white/70"
-              onSubmit={(e) => {
-                e.preventDefault();
-                submitTracker();
-              }}
-            >
-              <input
-                value={tName}
-                onChange={(e) => setTName(e.target.value)}
-                placeholder="Action — e.g. Drink water"
-                aria-label="Action name"
-                className="w-full bg-transparent px-1 font-serif text-[16px] font-medium text-ink placeholder:text-ink-soft/50 focus:outline-none"
-              />
-              <div className="mt-2.5 flex items-center gap-2 border-t border-line pt-2.5">
-                <input
-                  value={tTarget}
-                  onChange={(e) => setTTarget(e.target.value)}
-                  inputMode="numeric"
-                  placeholder="8"
-                  aria-label="Daily target"
-                  className="w-14 bg-transparent px-1 font-mono text-[12px] text-ink placeholder:text-ink-soft/50 focus:outline-none"
-                />
-                <input
-                  value={tUnit}
-                  onChange={(e) => setTUnit(e.target.value)}
-                  placeholder="glasses"
-                  aria-label="Unit (optional)"
-                  className="min-w-0 flex-1 bg-transparent px-1 font-mono text-[12px] text-ink placeholder:text-ink-soft/50 focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  className="rounded-full bg-ink px-4 py-2 font-sans text-[13px] font-medium text-vellum"
-                >
-                  Save
-                </button>
-              </div>
-            </form>
-          ) : (
-            <button
-              onClick={() => setAddingTracker(true)}
-              className="glass w-full rounded-[14px] px-4 py-3 text-left font-mono text-[11px] uppercase tracking-[0.16em] text-ink-soft ring-1 ring-white/70"
-            >
-              + Track a daily action
-            </button>
-          )}
+
         </div>
 
         <div className="mt-5 flex items-center justify-between gap-3">
@@ -1368,13 +1371,13 @@ function TasksView({
           <>
             {taskLayout === "floating" ? (
               <>
-                <div className="xl:hidden space-y-4">
+                <div className="hidden space-y-4">
                   <TaskGroup label="Overdue" tasks={buckets.overdue} now={now} userId={userId} onChanged={onChanged} />
                   <TaskGroup label="Today" tasks={buckets.today} now={now} userId={userId} onChanged={onChanged} />
                   <TaskGroup label="Upcoming" tasks={buckets.upcoming} now={now} userId={userId} onChanged={onChanged} />
                   <TaskGroup label="No deadline" tasks={buckets.someday} now={now} userId={userId} onChanged={onChanged} />
                 </div>
-                <div className="hidden xl:block xl:h-full">
+                <div className="block h-full">
                   <FloatingTasks tasks={openTasks} now={now} userId={userId} onChanged={onChanged} />
                 </div>
               </>
@@ -1412,54 +1415,176 @@ function TasksView({
 
 function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: number; userId: string; onChanged: () => void }) {
   const arenaRef = useRef<HTMLDivElement | null>(null);
+  const [burst, setBurst] = useState<{ id: number; x: number; y: number } | null>(null);
   const [notice, setNotice] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const burstTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     const arena = arenaRef.current;
     if (!arena || !tasks.length) return;
-    let frame = 0, previous = 0;
+    let frame = 0;
+    let previous = 0;
+    let width = arena.clientWidth;
+    let height = arena.clientHeight;
     const nodes = new Map<string, HTMLElement>();
     const bodies = tasks.map((task, i) => {
       const node = arena.querySelector<HTMLElement>(`[data-floating-task="${task.id}"]`);
       if (node) nodes.set(task.id, node);
-      const size = node ? Math.max(node.offsetWidth, node.offsetHeight) : 150;
-      return { id: task.id, x: Math.random() * Math.max(1, arena.clientWidth-size), y: Math.random() * Math.max(1, arena.clientHeight-size), vx: (i%2?-1:1)*(0.7+Math.random()*0.5), vy: (i%3?1:-1)*(0.6+Math.random()*0.5), size };
+      const size = node ? Math.max(node.offsetWidth, node.offsetHeight) : 136;
+      return {
+        id: task.id,
+        x: Math.random() * Math.max(1, width - size),
+        y: Math.random() * Math.max(1, height - size),
+        vx: (i % 2 ? -1 : 1) * (0.55 + Math.random() * 0.55),
+        vy: (i % 3 ? 1 : -1) * (0.5 + Math.random() * 0.55),
+        size,
+      };
     });
     const tick = (time: number) => {
-      const dt = previous ? Math.min(2,(time-previous)/16.67) : 1; previous=time;
+      if (document.hidden) {
+        previous = time;
+        frame = requestAnimationFrame(tick);
+        return;
+      }
+      const delta = previous ? Math.min(2, (time - previous) / 16.67) : 1;
+      previous = time;
+      if (arena.clientWidth !== width || arena.clientHeight !== height) {
+        width = arena.clientWidth;
+        height = arena.clientHeight;
+      }
       for (const body of bodies) {
-        const node=nodes.get(body.id); if(!node) continue;
-        body.size=Math.max(node.offsetWidth,node.offsetHeight);
-        body.x+=body.vx*dt; body.y+=body.vy*dt;
-        if(body.x<=0 || body.x+body.size>=arena.clientWidth){body.vx*=-1;body.x=Math.max(0,Math.min(arena.clientWidth-body.size,body.x));}
-        if(body.y<=0 || body.y+body.size>=arena.clientHeight){body.vy*=-1;body.y=Math.max(0,Math.min(arena.clientHeight-body.size,body.y));}
+        const node = nodes.get(body.id);
+        if (!node) continue;
+        body.size = Math.max(node.offsetWidth, node.offsetHeight);
+        body.x += body.vx * delta;
+        body.y += body.vy * delta;
+        if (body.x <= 0 || body.x + body.size >= width) {
+          body.vx *= -1;
+          body.x = Math.max(0, Math.min(width - body.size, body.x));
+        }
+        if (body.y <= 0 || body.y + body.size >= height) {
+          body.vy *= -1;
+          body.y = Math.max(0, Math.min(height - body.size, body.y));
+        }
       }
-      for(let i=0;i<bodies.length;i++) for(let j=i+1;j<bodies.length;j++){
-        const a=bodies[i]!,b=bodies[j]!,dx=(b.x+b.size/2)-(a.x+a.size/2),dy=(b.y+b.size/2)-(a.y+a.size/2);
-        const dist=Math.hypot(dx,dy),min=(a.size+b.size)/2;
-        if(dist>0&&dist<min){const nx=dx/dist,ny=dy/dist,over=(min-dist)/2;a.x-=nx*over;a.y-=ny*over;b.x+=nx*over;b.y+=ny*over;const av=a.vx*nx+a.vy*ny,bv=b.vx*nx+b.vy*ny;a.vx+=(bv-av)*nx;a.vy+=(bv-av)*ny;b.vx+=(av-bv)*nx;b.vy+=(av-bv)*ny;}
+      for (let i = 0; i < bodies.length; i++) {
+        for (let j = i + 1; j < bodies.length; j++) {
+          const a = bodies[i]!;
+          const b = bodies[j]!;
+          const dx = b.x + b.size / 2 - (a.x + a.size / 2);
+          const dy = b.y + b.size / 2 - (a.y + a.size / 2);
+          const distance = Math.hypot(dx, dy);
+          const minimum = (a.size + b.size) / 2;
+          if (distance > 0 && distance < minimum) {
+            const nx = dx / distance;
+            const ny = dy / distance;
+            const overlap = (minimum - distance) / 2;
+            a.x -= nx * overlap;
+            a.y -= ny * overlap;
+            b.x += nx * overlap;
+            b.y += ny * overlap;
+            const av = a.vx * nx + a.vy * ny;
+            const bv = b.vx * nx + b.vy * ny;
+            a.vx += (bv - av) * nx;
+            a.vy += (bv - av) * ny;
+            b.vx += (av - bv) * nx;
+            b.vy += (av - bv) * ny;
+          }
+        }
       }
-      for(const body of bodies){const node=nodes.get(body.id);if(node)node.style.transform=`translate3d(${body.x}px,${body.y}px,0)`;}
-      frame=requestAnimationFrame(tick);
+      for (const body of bodies) {
+        const node = nodes.get(body.id);
+        if (node) node.style.transform = `translate3d(${body.x}px, ${body.y}px, 0)`;
+      }
+      frame = requestAnimationFrame(tick);
     };
-    frame=requestAnimationFrame(tick);
-    return ()=>cancelAnimationFrame(frame);
-  },[tasks.map(t=>t.id).join("|")]);
-  const announce=(message:string)=>{setNotice(message);if(timer.current)clearTimeout(timer.current);timer.current=setTimeout(()=>setNotice(""),1500);};
-  useEffect(()=>()=>{if(timer.current)clearTimeout(timer.current);},[]);
-  const complete=async(task:Task)=>{const ok=userId?await updateTaskInSupabase(userId,task.id,{completed:true,completedAt:Date.now()}):(toggleTask(task.id),true);if(ok){announce("Complete");onChanged();}};
-  const remove=async(task:Task)=>{const ok=userId?await deleteTaskFromSupabase(userId,task.id):(deleteTask(task.id),true);if(ok){announce("Deleted");onChanged();}};
-  return <div ref={arenaRef} className="relative h-[min(62vh,620px)] min-h-[390px] w-full overflow-hidden rounded-[24px] border border-white/55 bg-white/15">
-    {tasks.map((task,i)=><div key={task.id} data-floating-task={task.id} className={`absolute left-0 top-0 flex aspect-square min-h-[142px] w-[clamp(142px,14vw,190px)] flex-col items-center justify-center rounded-full border border-white/70 bg-[linear-gradient(145deg,rgb(255_255_255_/_82%),rgb(245_232_216_/_72%))] px-4 py-3 text-center shadow-[0_12px_28px_rgba(70,55,65,0.13),inset_0_2px_8px_rgba(255,255,255,0.9)] backdrop-blur-xl ring-1 ring-ink/10 ${urgency(task,now)==="overdue"?"outline outline-1 outline-alert/40":""}`}>
-      <p className="line-clamp-3 w-full break-words font-serif text-[15px] font-semibold leading-tight text-ink">{task.title}</p>
-      {task.dueAt!==null&&<p className="mt-1 max-w-full truncate font-mono text-[9px] text-ink-soft">{dueTime(task.dueAt)}</p>}
-      <div className="mt-2 flex items-center gap-2">
-        <button type="button" onClick={()=>void complete(task)} aria-label={`Complete ${task.title}`} className="rounded-full bg-ink px-3 py-1.5 font-mono text-[9px] uppercase tracking-wider text-vellum">Done</button>
-        <button type="button" onClick={()=>void remove(task)} aria-label={`Delete ${task.title}`} className="rounded-full bg-alert/10 px-3 py-1.5 font-mono text-[9px] uppercase tracking-wider text-alert">Del</button>
-      </div>
-    </div>)}
-    {notice&&<div className="pointer-events-none absolute inset-0 z-[100] grid place-items-center"><span key={notice} className="task-pop-message rounded-full bg-ink px-6 py-3 font-serif text-[22px] text-vellum shadow-xl">{notice}</span></div>}
-  </div>;
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [tasks.map((task) => task.id).join("|")]);
+
+  const showNotice = (label: string) => {
+    setNotice(label);
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setNotice(""), 1250);
+  };
+
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+    if (burstTimer.current) clearTimeout(burstTimer.current);
+  }, []);
+
+  const popTask = async (task: Task, action: "complete" | "delete", button: HTMLButtonElement) => {
+    const arena = arenaRef.current;
+    const bubble = button.closest<HTMLElement>("[data-floating-task]");
+    if (!arena || !bubble) return;
+    const bubbleRect = bubble.getBoundingClientRect();
+    const arenaRect = arena.getBoundingClientRect();
+    setBurst({
+      id: Date.now(),
+      x: bubbleRect.left - arenaRect.left + bubbleRect.width / 2,
+      y: bubbleRect.top - arenaRect.top + bubbleRect.height / 2,
+    });
+
+    const success = action === "complete"
+      ? (userId
+        ? await updateTaskInSupabase(userId, task.id, { completed: true, completedAt: Date.now() })
+        : (toggleTask(task.id), true))
+      : (userId
+        ? await deleteTaskFromSupabase(userId, task.id)
+        : (deleteTask(task.id), true));
+
+    if (!success) {
+      setBurst(null);
+      showNotice("Could not save");
+      return;
+    }
+    showNotice(action === "complete" ? "Complete" : "Deleted");
+    if (burstTimer.current) clearTimeout(burstTimer.current);
+    burstTimer.current = setTimeout(() => {
+      setBurst(null);
+      onChanged();
+    }, 560);
+  };
+
+  const shards = Array.from({ length: 12 }, (_, index) => {
+    const angle = (Math.PI * 2 * index) / 12;
+    const distance = 38 + (index % 3) * 13;
+    return {
+      left: 50 + Math.cos(angle) * distance / 2,
+      top: 50 + Math.sin(angle) * distance / 2,
+      rotate: index * 31,
+    };
+  });
+
+  return (
+    <div ref={arenaRef} className="relative h-[min(58vh,560px)] min-h-[350px] w-full overflow-hidden rounded-[24px] border border-white/55 bg-white/15 sm:min-h-[390px]">
+      {tasks.map((task, index) => (
+        <div
+          key={task.id}
+          data-floating-task={task.id}
+          className={`absolute left-0 top-0 flex aspect-square min-h-[126px] w-[clamp(126px,32vw,164px)] flex-col items-center justify-center rounded-full border border-white/70 bg-[linear-gradient(145deg,rgb(255_255_255_/_82%),rgb(245_232_216_/_72%))] px-3 py-3 text-center shadow-[0_12px_28px_rgba(70,55,65,0.13),inset_0_2px_8px_rgba(255,255,255,0.9)] backdrop-blur-xl ring-1 ring-ink/10 sm:min-h-[142px] sm:w-[clamp(142px,18vw,180px)] xl:w-[clamp(150px,14vw,190px)] ${urgency(task, now) === "overdue" ? "outline outline-1 outline-alert/40" : ""}`}
+          style={{ zIndex: index + 1 }}
+        >
+          <p className="line-clamp-3 w-full break-words font-serif text-[13px] font-semibold leading-tight text-ink sm:text-[15px]">{task.title}</p>
+          {task.dueAt !== null && <p className="mt-1 max-w-full truncate font-mono text-[8px] text-ink-soft sm:text-[9px]">{dueTime(task.dueAt)}</p>}
+          <div className="mt-2 flex items-center gap-1.5">
+            <button type="button" onClick={(event) => void popTask(task, "complete", event.currentTarget)} aria-label={`Complete ${task.title}`} className="rounded-full bg-ink px-2.5 py-1.5 font-mono text-[8px] uppercase tracking-wider text-vellum sm:px-3 sm:text-[9px]">Done</button>
+            <button type="button" onClick={(event) => void popTask(task, "delete", event.currentTarget)} aria-label={`Delete ${task.title}`} className="rounded-full bg-alert/10 px-2.5 py-1.5 font-mono text-[8px] uppercase tracking-wider text-alert sm:px-3 sm:text-[9px]">Del</button>
+          </div>
+        </div>
+      ))}
+      {burst && (
+        <div key={burst.id} className="pointer-events-none absolute z-[90]" style={{ left: burst.x, top: burst.y }}>
+          {shards.map((shard, index) => (
+            <span key={index} className="task-burst-shard" style={{ left: `${shard.left}%`, top: `${shard.top}%`, rotate: `${shard.rotate}deg` }} />
+          ))}
+          <span className="task-burst-core" />
+        </div>
+      )}
+      {notice && <div className="pointer-events-none absolute inset-0 z-[100] grid place-items-center"><span key={notice} className="task-pop-message rounded-full bg-ink px-6 py-3 font-serif text-[22px] text-vellum shadow-xl">{notice}</span></div>}
+    </div>
+  );
 }
 
 function TaskGroup({
