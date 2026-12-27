@@ -676,10 +676,12 @@ function ChatWindow({
           };
 
           setMessages((previous) => {
-            if (previous.some((message) => message.id === messageId)){
-              return previous;
+            const existingIndex = previous.findIndex((message) => message.id === messageId);
+            if (existingIndex >= 0) {
+              return previous.map((message, index) =>
+                index === existingIndex ? { ...message, createdAt: row.created_at } : message,
+              );
             }
-
             return [...previous, incoming];
           });
 
@@ -747,6 +749,12 @@ function ChatWindow({
           console.error("Failed to save chat message:", saveError.message);
         } else {
           savedMessageIds.current.add(message.id);
+          const savedAt = new Date().toISOString();
+          setMessages((previous) => previous.map((current) =>
+            current.id === message.id && !(current as UIMessage & { createdAt?: string }).createdAt
+              ? { ...current, createdAt: savedAt }
+              : current,
+          ));
         }
       }
     }
@@ -954,10 +962,27 @@ function linkify(text: string, mine: boolean) {
   });
 }
 
+function formatMessageTimestamp(timestamp?: string): string {
+  if (!timestamp) return "";
+  const messageDate = new Date(timestamp);
+  if (Number.isNaN(messageDate.getTime())) return "";
+  const elapsedDays = Math.floor(Math.max(0, Date.now() - messageDate.getTime()) / 86_400_000);
+  if (elapsedDays <= 2) {
+    return new Intl.DateTimeFormat(undefined, {
+      month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit",
+    }).format(messageDate);
+  }
+  if (elapsedDays <= 7) return `${elapsedDays} days ago`;
+  if (elapsedDays <= 28) return `${Math.floor(elapsedDays / 7)} weeks ago`;
+  if (elapsedDays <= 365) return `${Math.floor(elapsedDays / 30.4375)} months ago`;
+  return `${Math.floor(elapsedDays / 365.25)} years ago`;
+}
+
 function Bubble({ role, text, timestamp }: { role: string; text: string; timestamp?: string }) {
   if (!text) return null;
 
   const mine = role === "user";
+  const timeLabel = formatMessageTimestamp(timestamp);
 
   return (
     <div className={`flex flex-col ${mine ? "items-end" : "items-start"}`}>
@@ -970,9 +995,9 @@ function Bubble({ role, text, timestamp }: { role: string; text: string; timesta
       >
         {linkify(text, mine)}
       </p>
-      <span className="mt-1 px-1 font-mono text-[9px] text-ink-soft/75">
-        {new Date(timestamp ?? Date.now()).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
-      </span>
+      {timeLabel && (
+        <span className="mt-1 px-1 font-mono text-[9px] text-ink-soft/75">{timeLabel}</span>
+      )}
     </div>
   );
 }
