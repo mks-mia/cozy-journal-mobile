@@ -151,6 +151,16 @@ function DiaryApp() {
   const [mindfulSynced, setMindfulSynced] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideStep, setGuideStep] = useState(0);
+  const [navScrolled, setNavScrolled] = useState(false);
+
+  useEffect(() => {
+    const handleScroll = (event: Event) => {
+      const target = event.target as HTMLElement | null;
+      if (target && "scrollTop" in target) setNavScrolled(target.scrollTop > 0);
+    };
+    document.addEventListener("scroll", handleScroll, true);
+    return () => document.removeEventListener("scroll", handleScroll, true);
+  }, []);
 
   useEffect(() => {
     if (!userId) return;
@@ -524,6 +534,7 @@ function DiaryApp() {
 
         <BottomNav
           tab={tab}
+          isScrolled={navScrolled}
           taskBadge={remindersEnabled ? dueSoonCount : 0}
           guideStep={guideOpen ? guideStep : null}
           onDiary={() => go("pages")}
@@ -944,7 +955,7 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
             className="mt-2 w-full rounded-xl bg-white/70 px-4 py-2.5 font-sans text-[13px] text-ink ring-1 ring-ink/10 placeholder:text-ink-soft/60 focus:outline-none focus:ring-2 focus:ring-lamplight/40" />
         )}
 
-        <div className="mt-2 space-y-2">
+        <div className="mt-2 grid grid-cols-1 2xl:grid-cols-2 gap-2">
           {trackers.length === 0 && !addingTracker && (
             <p className="font-sans text-[13px] leading-relaxed text-ink-soft">
               Add something you want to keep up daily — water glasses, pages read, minutes walked —
@@ -1289,7 +1300,7 @@ function TasksView({
       <PageTitle eyebrow="To do" title="Tasks" meta={`${open} open`} />
 
       <form
-        className="mt-4"
+        className="mt-4 w-full 2xl:mx-auto 2xl:w-[70%]"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
@@ -1393,8 +1404,26 @@ function TaskGroup({
   );
 }
 
+function formatTaskDateInput(timestamp: number | null): string {
+  if (timestamp === null) return "";
+  const date = new Date(timestamp);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 function TaskRow({ task, now, userId, onChanged }: { task: Task; now: number;userId: string; onChanged: () => void }) {
   const level = urgency(task, now);
+  const [editing, setEditing] = useState(false);
+  const [draftTitle, setDraftTitle] = useState(task.title);
+  const [draftDate, setDraftDate] = useState(() => formatTaskDateInput(task.dueAt));
+  const [draftTime, setDraftTime] = useState(() =>
+    task.dueAt === null
+      ? ""
+      : `${String(new Date(task.dueAt).getHours()).padStart(2, "0")}:${String(new Date(task.dueAt).getMinutes()).padStart(2, "0")}`,
+  );
+  const [saving, setSaving] = useState(false);
   const ring =
     level === "overdue"
       ? "ring-1 ring-alert/50"
@@ -1404,53 +1433,147 @@ function TaskRow({ task, now, userId, onChanged }: { task: Task; now: number;use
   const dueColor =
     level === "overdue" ? "text-alert" : level === "soon" ? "text-lamplight" : "text-ink-soft";
 
+  const beginEditing = () => {
+    setDraftTitle(task.title);
+    setDraftDate(formatTaskDateInput(task.dueAt));
+    setDraftTime(
+      task.dueAt === null
+        ? ""
+        : `${String(new Date(task.dueAt).getHours()).padStart(2, "0")}:${String(new Date(task.dueAt).getMinutes()).padStart(2, "0")}`,
+    );
+    setEditing(true);
+  };
+
+  const saveTask = async () => {
+    const cleanTitle = draftTitle.trim();
+    if (!cleanTitle || saving) return;
+    setSaving(true);
+    const nextDueAt = draftDate
+      ? parseDueInput(`${draftDate}T${draftTime || "23:59"}`)
+      : null;
+    const patch = {
+      title: cleanTitle,
+      dueAt: nextDueAt,
+      notified: [] as string[],
+    };
+    const success = userId
+      ? await updateTaskInSupabase(userId, task.id, patch)
+      : (updateTask(task.id, patch), true);
+    setSaving(false);
+    if (success) {
+      setEditing(false);
+      onChanged();
+    }
+  };
+
   return (
-    <div className={`glass flex items-start gap-3 rounded-[14px] px-4 py-3 ${ring}`}>
-      <button
-        onClick={async () => {
-          const completed = !task.completed;
-          const success = userId ? await updateTaskInSupabase(userId, task.id, {
-            completed,
-            completedAt: completed ? Date.now() : null,
-          }) : (toggleTask(task.id), true);
-          if (success) onChanged();
-        }}
-        aria-label={task.completed ? `Reopen ${task.title}` : `Complete ${task.title}`}
-        className={`mt-[2px] grid size-5 shrink-0 place-items-center rounded-full ring-1 transition-colors ${
-          task.completed
-            ? "bg-ink text-vellum ring-ink"
-            : "bg-muted text-transparent ring-ink/20"
-        }`}
-      >
-        <span className="block h-[6px] w-[10px] -translate-y-[1px] rotate-[-45deg] border-b-2 border-l-2 border-current" />
-      </button>
-
-      <div className="min-w-0 flex-1">
-        <p
-          className={`font-serif text-[16px] font-medium leading-snug ${
-            task.completed ? "text-ink-soft line-through" : "text-ink"
-          }`}
+    <div className={`glass rounded-[14px] px-4 py-3 ${ring}`}>
+      {editing ? (
+        <form
+          className="space-y-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void saveTask();
+          }}
         >
-          {task.title}
-        </p>
-        {task.dueAt !== null && (
-          <p className={`mt-0.5 font-mono text-[10px] ${dueColor}`}>
-            {dueTime(task.dueAt)}
-            {!task.completed && ` · ${relativeDue(task.dueAt, now)}`}
-          </p>
-        )}
-      </div>
+          <input
+            value={draftTitle}
+            onChange={(event) => setDraftTitle(event.target.value)}
+            aria-label="Edit task title"
+            className="w-full rounded-lg bg-white/70 px-3 py-2 font-serif text-[16px] text-ink ring-1 ring-ink/15 focus:outline-none"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              value={draftDate}
+              onChange={(event) => setDraftDate(event.target.value)}
+              aria-label="Edit deadline date"
+              className="min-w-0 flex-1 rounded-[10px] bg-white/60 px-2 py-2 font-mono text-[11px] text-ink ring-1 ring-ink/10 focus:outline-none"
+            />
+            <input
+              type="time"
+              value={draftTime}
+              onChange={(event) => setDraftTime(event.target.value)}
+              aria-label="Edit deadline time"
+              className="min-w-0 flex-1 rounded-[10px] bg-white/60 px-2 py-2 font-mono text-[11px] text-ink ring-1 ring-ink/10 focus:outline-none"
+            />
+          </div>
+          <div className="flex items-center gap-3 pt-1">
+            <button
+              type="submit"
+              disabled={!draftTitle.trim() || saving}
+              className="rounded-full bg-ink px-4 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-vellum disabled:opacity-40"
+            >
+              {saving ? "Saving…" : "Save"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditing(false)}
+              disabled={saving}
+              className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-soft"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="flex items-start gap-3">
+          <button
+            onClick={async () => {
+              const completed = !task.completed;
+              const success = userId ? await updateTaskInSupabase(userId, task.id, {
+                completed,
+                completedAt: completed ? Date.now() : null,
+              }) : (toggleTask(task.id), true);
+              if (success) onChanged();
+            }}
+            aria-label={task.completed ? `Reopen ${task.title}` : `Complete ${task.title}`}
+            className={`mt-[2px] grid size-5 shrink-0 place-items-center rounded-full ring-1 transition-colors ${
+              task.completed
+                ? "bg-ink text-vellum ring-ink"
+                : "bg-muted text-transparent ring-ink/20"
+            }`}
+          >
+            <span className="block h-[6px] w-[10px] -translate-y-[1px] rotate-[-45deg] border-b-2 border-l-2 border-current" />
+          </button>
 
-      <button
-        onClick={async () => {
-          const success = userId ? await deleteTaskFromSupabase(userId, task.id) : (deleteTask(task.id), true);
-          if (success) onChanged();
-        }}
-        className="shrink-0 font-mono text-[10px] uppercase tracking-[0.16em] text-ink-soft"
-        aria-label={`Delete task ${task.title}`}
-      >
-        Del
-      </button>
+          <div className="min-w-0 flex-1">
+            <p
+              className={`font-serif text-[16px] font-medium leading-snug ${
+                task.completed ? "text-ink-soft line-through" : "text-ink"
+              }`}
+            >
+              {task.title}
+            </p>
+            {task.dueAt !== null && (
+              <p className={`mt-0.5 font-mono text-[10px] ${dueColor}`}>
+                {dueTime(task.dueAt)}
+                {!task.completed && ` · ${relativeDue(task.dueAt, now)}`}
+              </p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={beginEditing}
+            className="shrink-0 text-ink-soft hover:text-ink"
+            aria-label={`Edit task ${task.title}`}
+            title="Edit task"
+          >
+            <Pencil className="size-3.5" />
+          </button>
+          <button
+            onClick={async () => {
+              const success = userId ? await deleteTaskFromSupabase(userId, task.id) : (deleteTask(task.id), true);
+              if (success) onChanged();
+            }}
+            className="shrink-0 font-mono text-[10px] uppercase tracking-[0.16em] text-ink-soft"
+            aria-label={`Delete task ${task.title}`}
+          >
+            Del
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -2083,6 +2206,7 @@ function PagesList({
 
 function BottomNav({
   tab,
+  isScrolled,
   taskBadge,
   guideStep,
   onDiary,
@@ -2092,6 +2216,7 @@ function BottomNav({
   onStats,
 }: {
   tab: "diary" | "log" | "tasks" | "friend" | "stats";
+  isScrolled: boolean;
   taskBadge: number;
   guideStep: number | null;
   onDiary: () => void;
@@ -2112,7 +2237,7 @@ function BottomNav({
   }`;
 
   return (
-    <nav className="glass fixed inset-x-5 bottom-0 z-40 flex items-center gap-1 rounded-[24px] p-2 pb-[calc(env(safe-area-inset-bottom)+12px)] ring-1 ring-white/70">
+    <nav className={`glass fixed inset-x-5 bottom-0 z-40 flex items-center gap-1 rounded-[24px] p-2 pb-[calc(env(safe-area-inset-bottom)+12px)] ring-1 ring-white/70 transition-colors duration-200 ${isScrolled ? "bg-vellum/95 backdrop-blur-2xl" : "bg-vellum/70"}`}>
       <button onClick={onDiary} className={item(tab === "diary", guideStep === 0)}>
         <BookOpen size={21} strokeWidth={1.8} />
         <span className="text-[10px] font-medium">Diary</span>
@@ -2344,7 +2469,7 @@ function StatsView() {
             </div>
           </section>
 
-          <section className="mt-4 space-y-3">
+          <section className="mt-4 grid grid-cols-1 2xl:grid-cols-2 gap-3">
             {trackers.map((t) => {
               const todayPct = dayPct(progress[today]?.[t.id], t.target);
               const week = averageOver(t.id, t.target, days7);
