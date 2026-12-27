@@ -1741,7 +1741,7 @@ function PageView({
       const saved = updatePage(page.id, value);
       if (saved) {
         setUpdatedAt(saved.updatedAt);
-        if (userId) if (userId) void syncPage(userId, saved);
+        if (userId) void syncPage(userId, saved);
       }
       onChanged();
     }, 600);
