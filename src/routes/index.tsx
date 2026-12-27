@@ -949,12 +949,12 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
                       const current = progress[t.id] ?? 0;
                       const next = current + 1;
 
-                      const saved = await setProgressInSupabase(
+                      const saved = userId ? await setProgressInSupabase(
                         userId,
                         date,
                         t.id,
                         next,
-                      );
+                      ) : (setProgress(date, t.id, next), true);
                       if (saved) {
                         setAllProgress((currentMap) => ({
                           ...currentMap,
@@ -1741,7 +1741,7 @@ function PageView({
       const saved = updatePage(page.id, value);
       if (saved) {
         setUpdatedAt(saved.updatedAt);
-        if (userId) void syncPage(userId, saved);
+        if (userId) if (userId) void syncPage(userId, saved);
       }
       onChanged();
     }, 600);
