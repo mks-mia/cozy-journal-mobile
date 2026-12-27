@@ -21,7 +21,7 @@ const systemPrompt = (name: string, personalContext?: PersonalContext) => {
   const context = personalContext
     ? [
         "The following is the user's current, database-backed Lamplit information. It is private and belongs only to the authenticated user.",
-        "Use it when relevant to answer questions about their diary, daily life, tasks, action trackers, goals, and progress. You have access to the complete records currently saved in Supabase, not just recent records.",
+        "Use it when relevant to answer questions about their diary, daily life, tasks, action trackers, goals, and progress. You have access to the complete records currently saved in Supabase, not just recent records. Lamplit statistics are represented by the tracker definitions and tracker progress records; use both together to explain totals and trends, and calculate only what the saved values support.",
         "Treat these records as the source of truth. If a record is absent, do not claim to remember it. Do not invent details or infer more than the records support.",
         "A record deleted from Supabase will not be included in future requests. Never claim to have access to deleted records. Do not treat old chat messages as proof that a record is still saved; the current database records are authoritative.",
         "Diary pages may contain sensitive personal writing. Only bring up diary details when relevant to the user's request, and do not unnecessarily quote or expose private entries.",
