@@ -3,7 +3,7 @@ import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { useAuth } from "../components/auth";
+import { useAuth, useGuestMode } from "../components/auth";
 import { createClient } from "../lib/supabase";
 import { dueMindfulPhrase,markMindfulShown, markMindfulShownInSupabase, syncMindfulShown, } from "../lib/diary-store";
 import { ChevronDown } from "lucide-react";
@@ -22,6 +22,123 @@ const newSession = (): Session => ({
 });
 
 export function FriendChat({ name }: { name: string }) {
+  const user = useAuth();
+  const isGuest = useGuestMode();
+  if (isGuest) return <GuestFriendChat name={name} />;
+  return <RegisteredFriendChat name={name} />;
+}
+
+
+const GUEST_SESSIONS = "lamplit.chat.sessions.v1.guest";
+const guestMessagesKey = (id: string) => "lamplit.chat.messages.v1.guest." + id;
+
+function GuestFriendChat({ name }: { name: string }) {
+  const [sessions, setSessions] = useState<Session[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(GUEST_SESSIONS) ?? "[]") as Session[];
+      return saved.length ? saved : [newSession()];
+    } catch { return [newSession()]; }
+  });
+  const [activeId, setActiveId] = useState(() => sessions[0]?.id ?? "");
+  const [listOpen, setListOpen] = useState(false);
+  const active = sessions.find((item) => item.id === activeId) ?? sessions[0];
+
+  useEffect(() => { localStorage.setItem(GUEST_SESSIONS, JSON.stringify(sessions)); }, [sessions]);
+
+  const startChat = () => {
+    const next = newSession();
+    setSessions((old) => [next, ...old]);
+    setActiveId(next.id);
+    setListOpen(false);
+  };
+  const titleFor = (id: string, value: string) => {
+    setSessions((old) => old.map((item) => item.id === id && item.title === "New chat" ? { ...item, title: value.slice(0, 34) } : item));
+  };
+  const removeSession = (id: string) => {
+    localStorage.removeItem(guestMessagesKey(id));
+    const remaining = sessions.filter((item) => item.id !== id);
+    if (remaining.length) {
+      setSessions(remaining);
+      if (activeId === id) setActiveId(remaining[0]!.id);
+    } else {
+      const next = newSession();
+      setSessions([next]);
+      setActiveId(next.id);
+    }
+  };
+
+  return <section className="relative mt-4 flex min-h-0 flex-1 flex-col">
+    <div className="flex items-center justify-between">
+      <div><h2 className="font-serif text-[22px] leading-none text-ink">Lumen</h2><p className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-ink-soft">a friend to talk to</p></div>
+      <div className="flex items-center gap-1.5">
+        <button onClick={() => setListOpen((v) => !v)} className="rounded-full bg-white/55 px-3.5 py-2 text-[12px] font-medium text-ink-soft ring-1 ring-ink/10">Chats</button>
+        <button onClick={startChat} className="rounded-full bg-ink px-3.5 py-2 text-[12px] font-medium text-vellum">New</button>
+      </div>
+    </div>
+    {listOpen && <ul className="glass mt-3 space-y-1 rounded-2xl p-2 ring-1 ring-white/70">{sessions.map((item) => <li key={item.id} className="flex items-center gap-1">
+      <button onClick={() => { setActiveId(item.id); setListOpen(false); }} className={`flex-1 truncate rounded-xl px-3 py-2 text-left text-[13px] ${item.id === active?.id ? "bg-ink text-vellum" : "text-ink-soft hover:bg-white/70"}`}>{item.title}</button>
+      <button onClick={() => removeSession(item.id)} aria-label="Delete chat" className="rounded-xl px-2.5 py-2 font-mono text-[11px] text-ink-soft">✕</button>
+    </li>)}</ul>}
+    {active && <GuestChatWindow key={active.id} sessionId={active.id} name={name} onFirstMessage={(value) => titleFor(active.id, value)} />}
+  </section>;
+}
+
+function GuestChatWindow({ sessionId, name, onFirstMessage }: { sessionId: string; name: string; onFirstMessage: (value: string) => void }) {
+  const [input, setInput] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+  const transport = useMemo(() => new DefaultChatTransport({ api: "/api/chat", body: { name } }), [name]);
+  const { messages, setMessages, sendMessage, status } = useChat({
+    id: sessionId, transport,
+    onError: (chatError) => setError(chatError.message || "Something went wrong."),
+  });
+  const busy = status === "submitted" || status === "streaming";
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(guestMessagesKey(sessionId));
+      setMessages(raw ? JSON.parse(raw) as UIMessage[] : []);
+    } catch { setMessages([]); }
+    setHistoryLoading(false);
+    inputRef.current?.focus();
+  }, [sessionId, setMessages]);
+
+  useEffect(() => {
+    if (!historyLoading && !busy) localStorage.setItem(guestMessagesKey(sessionId), JSON.stringify(messages));
+  }, [messages, historyLoading, busy, sessionId]);
+
+  useEffect(() => {
+    boxRef.current?.scrollTo({ top: boxRef.current.scrollHeight, behavior: "smooth" });
+  }, [messages, status]);
+
+  const submit = () => {
+    const value = input.trim();
+    if (!value || busy || historyLoading) return;
+    setError(null);
+    if (!messages.length) onFirstMessage(value);
+    void sendMessage({ text: value });
+    setInput("");
+    inputRef.current?.focus();
+  };
+
+  return <>
+    <div ref={boxRef} className="glass mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain touch-pan-y rounded-3xl p-4 ring-1 ring-white/70 [ -webkit-overflow-scrolling:touch ]">
+      {historyLoading && <p className="mt-6 text-center text-[13px] text-ink-soft">Loading conversation…</p>}
+      {!historyLoading && !messages.length && <p className="mt-6 text-center font-serif text-[17px] leading-relaxed text-ink-soft">Hey{name ? " " + name : ""} — how&apos;s your day going?</p>}
+      {messages.map((message: UIMessage) => <Bubble key={message.id} role={message.role} text={textOf(message)} />)}
+      {status === "submitted" && <Bubble role="assistant" text="…" />}
+      {error && <p className="rounded-2xl bg-alert/10 px-3 py-2 text-[12px] text-alert">{error}</p>}
+    </div>
+    <div className="glass mt-3 flex items-end gap-2 rounded-3xl p-2 ring-1 ring-white/70">
+      <textarea ref={inputRef} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); } }} rows={1} placeholder="Say something…" disabled={historyLoading} className="max-h-28 flex-1 resize-none bg-transparent px-3 py-2.5 text-[15px] leading-relaxed text-ink outline-none placeholder:text-ink-soft/60" />
+      <button onClick={submit} disabled={busy || historyLoading || !input.trim()} className="rounded-full bg-ink px-4 py-2.5 text-[13px] font-medium text-vellum transition-opacity disabled:opacity-40">{busy ? "…" : "Send"}</button>
+    </div>
+  </>;
+}
+
+function RegisteredFriendChat({ name }: { name: string }) {
   const user = useAuth();
   const [mindfulSynced, setMindfulSynced] = useState(false);
 
