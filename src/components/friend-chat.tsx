@@ -116,19 +116,19 @@ function GuestChatWindow({ sessionId, name, onFirstMessage }: { sessionId: strin
 
   useEffect(() => {
     if (historyLoading || messages.length === 0) return;
-    setMessageTimes((current) => {
-      const next = { ...current };
-      let changed = false;
-      for (const message of messages) {
-        if (!next[message.id]) {
-          next[message.id] = new Date().toISOString();
-          changed = true;
-        }
+    const next = { ...messageTimes };
+    let changed = false;
+    for (const message of messages) {
+      if (!next[message.id]) {
+        next[message.id] = new Date().toISOString();
+        changed = true;
       }
-      if (changed) localStorage.setItem(guestMessageTimesKey(sessionId), JSON.stringify(next));
-      return changed ? next : current;
-    });
-  }, [messages, historyLoading, sessionId]);
+    }
+    if (changed) {
+      setMessageTimes(next);
+      localStorage.setItem(guestMessageTimesKey(sessionId), JSON.stringify(next));
+    }
+  }, [messages, historyLoading, sessionId, messageTimes]);
 
   useEffect(() => {
     boxRef.current?.scrollTo({ top: boxRef.current.scrollHeight, behavior: "smooth" });
