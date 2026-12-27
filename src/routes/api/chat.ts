@@ -23,7 +23,7 @@ const systemPrompt = (name: string, personalContext?: PersonalContext) => {
         "The following is the user's current, database-backed Lamplit information. It is private and belongs only to the authenticated user.",
         "Use it when relevant to answer questions about their diary, daily life, tasks, action trackers, goals, and progress. You have access to the complete records currently saved in Supabase, not just recent records.",
         "Treat these records as the source of truth. If a record is absent, do not claim to remember it. Do not invent details or infer more than the records support.",
-        "A record deleted from Supabase will not be included in future requests. Never claim to have access to deleted records.",
+        "A record deleted from Supabase will not be included in future requests. Never claim to have access to deleted records. Do not treat old chat messages as proof that a record is still saved; the current database records are authoritative.",
         "Diary pages may contain sensitive personal writing. Only bring up diary details when relevant to the user's request, and do not unnecessarily quote or expose private entries.",
         "Lamplit data (JSON):",
         JSON.stringify(personalContext),
@@ -44,6 +44,35 @@ const systemPrompt = (name: string, personalContext?: PersonalContext) => {
     .join("\n\n");
 };
 
+async function loadAllUserRows(
+  supabase: ReturnType<typeof createSupabaseClient>,
+  table: "diary_pages" | "daily_logs" | "tasks" | "trackers" | "tracker_progress",
+  userId: string,
+  orderColumn: string,
+  ascending: boolean,
+): Promise<unknown[]> {
+  const pageSize = 500;
+  const rows: unknown[] = [];
+
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase
+      .from(table)
+      .select("*")
+      .eq("user_id", userId)
+      .order(orderColumn, { ascending })
+      .range(offset, offset + pageSize - 1);
+
+    if (error) {
+      throw new Error(`Unable to load ${table}: ${error.message}`);
+    }
+
+    rows.push(...(data ?? []));
+    if (!data || data.length < pageSize) break;
+  }
+
+  return rows;
+}
+
 async function loadPersonalContext(accessToken: string): Promise<PersonalContext> {
   const supabaseUrl = import.meta.env["VITE_PUBLIC_SUPABASE_URL"];
   const supabaseKey = import.meta.env["VITE_PUBLIC_SUPABASE_PUBLISHABLE_KEY"];
@@ -63,27 +92,15 @@ async function loadPersonalContext(accessToken: string): Promise<PersonalContext
   }
 
   const userId = authData.user.id;
-  const [pages, logs, tasks, trackers, progress] = await Promise.all([
-    supabase.from("diary_pages").select("*").eq("user_id", userId).order("updated_at", { ascending: false }),
-    supabase.from("daily_logs").select("*").eq("user_id", userId).order("created_at", { ascending: false }),
-    supabase.from("tasks").select("*").eq("user_id", userId).order("created_at", { ascending: false }),
-    supabase.from("trackers").select("*").eq("user_id", userId).order("created_at", { ascending: true }),
-    supabase.from("tracker_progress").select("*").eq("user_id", userId).order("date", { ascending: false }),
+  const [diaryPages, dailyLogs, tasks, trackers, trackerProgress] = await Promise.all([
+    loadAllUserRows(supabase, "diary_pages", userId, "updated_at", false),
+    loadAllUserRows(supabase, "daily_logs", userId, "created_at", false),
+    loadAllUserRows(supabase, "tasks", userId, "created_at", false),
+    loadAllUserRows(supabase, "trackers", userId, "created_at", true),
+    loadAllUserRows(supabase, "tracker_progress", userId, "date", false),
   ]);
 
-  const queryErrors = [pages.error, logs.error, tasks.error, trackers.error, progress.error].filter(Boolean);
-  if (queryErrors.length > 0) {
-    console.error("Failed to load complete Lamplit context:", queryErrors);
-    throw new Error("Unable to load your Lamplit data right now. Please try again.");
-  }
-
-  return {
-    diaryPages: pages.data ?? [],
-    dailyLogs: logs.data ?? [],
-    tasks: tasks.data ?? [],
-    trackers: trackers.data ?? [],
-    trackerProgress: progress.data ?? [],
-  };
+  return { diaryPages, dailyLogs, tasks, trackers, trackerProgress };
 }
 
 export const Route = createFileRoute("/api/chat")({
