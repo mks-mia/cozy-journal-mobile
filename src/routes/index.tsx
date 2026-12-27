@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import { CalendarIcon,BookOpen,
   NotebookPen,
   Search,
@@ -1549,12 +1550,8 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
 
   const shards = Array.from({ length: 12 }, (_, index) => {
     const angle = (Math.PI * 2 * index) / 12;
-    const distance = 38 + (index % 3) * 13;
-    return {
-      left: 50 + Math.cos(angle) * distance / 2,
-      top: 50 + Math.sin(angle) * distance / 2,
-      rotate: index * 31,
-    };
+    const distance = 42 + (index % 3) * 16;
+    return { x: Math.cos(angle) * distance, y: Math.sin(angle) * distance };
   });
 
   return (
@@ -1577,7 +1574,7 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
       {burst && (
         <div key={burst.id} className="pointer-events-none absolute z-[90]" style={{ left: burst.x, top: burst.y }}>
           {shards.map((shard, index) => (
-            <span key={index} className="task-burst-shard" style={{ left: `${shard.left}%`, top: `${shard.top}%`, rotate: `${shard.rotate}deg` }} />
+            <span key={index} className="task-burst-shard" style={{ left: "50%", top: "50%", "--shard-x": `${shard.x}px`, "--shard-y": `${shard.y}px` } as CSSProperties} />
           ))}
           <span className="task-burst-core" />
         </div>
