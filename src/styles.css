@@ -399,3 +399,38 @@
 .task-pop-message{animation:task-pop .38s cubic-bezier(.2,.9,.25,1.35) both}
 @keyframes task-pop{0%{opacity:0;transform:scale(.35)}75%{opacity:1;transform:scale(1.12)}100%{opacity:1;transform:scale(1)}}
 @media(prefers-reduced-motion:reduce){.thinking-dot,.task-pop-message{animation:none}}
+
+.task-burst-shard {
+  position: absolute;
+  width: 8px;
+  height: 12px;
+  border-radius: 3px 7px 3px 7px;
+  background: linear-gradient(145deg, #fff7e9, #d9b98d);
+  box-shadow: 0 2px 7px rgb(70 55 65 / 18%);
+  transform: translate(-50%, -50%) scale(1);
+  animation: task-shard-scatter 560ms cubic-bezier(.12,.75,.28,1) forwards;
+}
+.task-burst-shard:nth-child(3n) { width: 6px; height: 6px; border-radius: 50%; background: #d6b58b; }
+.task-burst-shard:nth-child(3n + 1) { background: #f8e8d1; }
+.task-burst-core {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 18px;
+  height: 18px;
+  border: 2px solid rgb(255 255 255 / 90%);
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  animation: task-burst-ring 460ms ease-out forwards;
+}
+@keyframes task-shard-scatter {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(0deg); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(.15) rotate(150deg); }
+}
+@keyframes task-burst-ring {
+  0% { opacity: .9; width: 12px; height: 12px; }
+  100% { opacity: 0; width: 100px; height: 100px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .task-burst-shard, .task-burst-core { animation-duration: 1ms; }
+}
