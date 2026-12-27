@@ -2,6 +2,13 @@ import { createClient } from "./supabase";
 
 const supabase = createClient();
 
+function storageKey(key: string): string {
+  if (typeof window === "undefined") return key;
+  try {
+    return window.localStorage.getItem("lamplit.guestMode") === "true" ? `${key}.guest` : key;
+  } catch { return key; }
+}
+
 export type DiaryEntry = {
   id: string;
   date: string; // YYYY-MM-DD
@@ -26,7 +33,7 @@ const LOG_MIGRATION_KEY = "lamplit.diary.logsMigrated.v1";
 export function getUserName(): string {
   if (typeof window === "undefined") return "";
   try {
-    return window.localStorage.getItem(NAME_KEY) ?? "";
+    return window.localStorage.getItem(storageKey(NAME_KEY)) ?? "";
   } catch {
     return "";
   }
@@ -35,7 +42,7 @@ export function getUserName(): string {
 export function saveUserName(name: string) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(NAME_KEY, name.trim());
+    window.localStorage.setItem(storageKey(NAME_KEY), name.trim());
   } catch {
     // ignore
   }
@@ -44,7 +51,7 @@ export function saveUserName(name: string) {
 function loadEntries(): DiaryEntry[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(storageKey(STORAGE_KEY));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -56,7 +63,7 @@ function loadEntries(): DiaryEntry[] {
 function saveEntries(entries: DiaryEntry[]) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+    window.localStorage.setItem(storageKey(STORAGE_KEY), JSON.stringify(entries));
   } catch {
     // storage full or unavailable — ignore silently
   }
@@ -103,7 +110,7 @@ export function deleteEntry(id: string) {
 function loadLogs(): LogEntry[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(LOG_KEY);
+    const raw = window.localStorage.getItem(storageKey(LOG_KEY));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -115,7 +122,7 @@ function loadLogs(): LogEntry[] {
 function saveLogs(logs: LogEntry[]) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(LOG_KEY, JSON.stringify(logs));
+    window.localStorage.setItem(storageKey(LOG_KEY), JSON.stringify(logs));
   } catch {
     // ignore
   }
@@ -164,7 +171,7 @@ export async function syncLogs(userId: string): Promise<LogEntry[]> {
 
   try {
     alreadyMigrated =
-      window.localStorage.getItem(migrationKey) === "1";
+      window.localStorage.getItem(storageKey(migrationKey)) === "1";
   } catch {
     // ignore
   }
@@ -197,7 +204,7 @@ export async function syncLogs(userId: string): Promise<LogEntry[]> {
     saveLogs(migratedLogs);
 
     try {
-      window.localStorage.setItem(migrationKey, "1");
+      window.localStorage.setItem(storageKey(migrationKey), "1");
     } catch {
       // ignore
     }
@@ -210,7 +217,7 @@ export async function syncLogs(userId: string): Promise<LogEntry[]> {
   saveLogs(logs);
 
   try {
-    window.localStorage.setItem(migrationKey, "1");
+    window.localStorage.setItem(storageKey(migrationKey), "1");
   } catch {
     // ignore
   }
@@ -350,7 +357,7 @@ const TASK_MIGRATION_KEY = "lamplit.diary.tasksMigrated.v1";
 function loadTasks(): Task[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(TASK_KEY);
+    const raw = window.localStorage.getItem(storageKey(TASK_KEY));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -362,7 +369,7 @@ function loadTasks(): Task[] {
 function saveTasks(tasks: Task[]) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(TASK_KEY, JSON.stringify(tasks));
+    window.localStorage.setItem(storageKey(TASK_KEY), JSON.stringify(tasks));
   } catch {
     // ignore
   }
@@ -426,7 +433,7 @@ export type ReminderState = { enabled: boolean };
 export function getReminderState(): ReminderState {
   if (typeof window === "undefined") return { enabled: false };
   try {
-    const raw = window.localStorage.getItem(REMINDER_KEY);
+    const raw = window.localStorage.getItem(storageKey(REMINDER_KEY));
     if (!raw) return { enabled: false };
     const parsed = JSON.parse(raw);
     return { enabled: Boolean(parsed?.enabled) };
@@ -438,7 +445,7 @@ export function getReminderState(): ReminderState {
 export function setReminderState(state: ReminderState) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(REMINDER_KEY, JSON.stringify(state));
+    window.localStorage.setItem(storageKey(REMINDER_KEY), JSON.stringify(state));
   } catch {
     // ignore
   }
@@ -539,7 +546,7 @@ export function dueMindfulPhrase(now = Date.now()): string | null {
   if (typeof window === "undefined") return null;
   let last = 0;
   try {
-    last = Number(window.localStorage.getItem(MINDFUL_KEY) ?? 0) || 0;
+    last = Number(window.localStorage.getItem(storageKey(MINDFUL_KEY)) ?? 0) || 0;
   } catch {
     last = 0;
   }
@@ -553,7 +560,7 @@ export function dueMindfulPhrase(now = Date.now()): string | null {
 export function markMindfulShown(now = Date.now()) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(MINDFUL_KEY, String(now));
+    window.localStorage.setItem(storageKey(MINDFUL_KEY), String(now));
   } catch {
     // ignore
   }
@@ -569,7 +576,7 @@ export function dueMindfulNotification(now = Date.now()): string | null {
   if (typeof window === "undefined") return null;
   let last = 0;
   try {
-    last = Number(window.localStorage.getItem(MINDFUL_NOTIFIED_KEY) ?? 0) || 0;
+    last = Number(window.localStorage.getItem(storageKey(MINDFUL_NOTIFIED_KEY)) ?? 0) || 0;
   } catch {
     last = 0;
   }
@@ -580,7 +587,7 @@ export function dueMindfulNotification(now = Date.now()): string | null {
 export function markMindfulNotified(now = Date.now()) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(MINDFUL_NOTIFIED_KEY, String(now));
+    window.localStorage.setItem(storageKey(MINDFUL_NOTIFIED_KEY), String(now));
   } catch {
     // ignore
   }
@@ -686,7 +693,7 @@ export async function syncMindfulShown(userId: string): Promise<void> {
   // Migrate the existing local timestamp to Supabase.
   if (typeof window !== "undefined") {
     const localTimestamp = Number(
-      window.localStorage.getItem("lamplit.diary.mindful.v1") ?? 0,
+      window.localStorage.getItem(storageKey("lamplit.diary.mindful.v1")) ?? 0,
     );
 
     if (localTimestamp > 0 && Number.isFinite(localTimestamp)) {
@@ -731,7 +738,7 @@ export function clearAllData() {
     MINDFUL_NOTIFIED_KEY,
   ]) {
     try {
-      window.localStorage.removeItem(key);
+      window.localStorage.removeItem(storageKey(key));
     } catch {
       // ignore
     }
@@ -756,7 +763,7 @@ const PAGE_CLOUD_MIGRATION_KEY = "lamplit.diary.pagesCloudMigrated.v1";
 function loadPages(): DiaryPage[] {
   if (typeof window === "undefined") return [];
   try {
-    const raw = window.localStorage.getItem(PAGE_KEY);
+    const raw = window.localStorage.getItem(storageKey(PAGE_KEY));
     const parsed = raw ? JSON.parse(raw) : [];
     const pages: DiaryPage[] = Array.isArray(parsed) ? parsed : [];
     return migratePages(pages);
@@ -767,7 +774,7 @@ function loadPages(): DiaryPage[] {
 
 function migratePages(pages: DiaryPage[]): DiaryPage[] {
   try {
-    if (window.localStorage.getItem(PAGE_MIGRATION_KEY)) return pages;
+    if (window.localStorage.getItem(storageKey(PAGE_MIGRATION_KEY))) return pages;
     const legacy = loadEntries();
     const converted: DiaryPage[] = legacy.map((e) => ({
       id: `page-${e.id}`,
@@ -777,8 +784,8 @@ function migratePages(pages: DiaryPage[]): DiaryPage[] {
       updatedAt: e.createdAt,
     }));
     const merged = [...pages, ...converted];
-    window.localStorage.setItem(PAGE_KEY, JSON.stringify(merged));
-    window.localStorage.setItem(PAGE_MIGRATION_KEY, "1");
+    window.localStorage.setItem(storageKey(PAGE_KEY), JSON.stringify(merged));
+    window.localStorage.setItem(storageKey(PAGE_MIGRATION_KEY), "1");
     return merged;
   } catch {
     return pages;
@@ -788,7 +795,7 @@ function migratePages(pages: DiaryPage[]): DiaryPage[] {
 function savePages(pages: DiaryPage[]) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(PAGE_KEY, JSON.stringify(pages));
+    window.localStorage.setItem(storageKey(PAGE_KEY), JSON.stringify(pages));
   } catch {
     // ignore
   }
@@ -907,7 +914,7 @@ export async function syncPages(userId: string): Promise<void> {
 
   const alreadyMigrated =
     typeof window !== "undefined" &&
-    window.localStorage.getItem(migrationKey) === "1";
+    window.localStorage.getItem(storageKey(migrationKey)) === "1";
 
   // First-time cloud migration only.
   if (!alreadyMigrated && remotePages.length === 0 && localPages.length > 0) {
@@ -934,7 +941,7 @@ export async function syncPages(userId: string): Promise<void> {
       savePages(uploaded.map(rowToPage));
     }
 
-    window.localStorage.setItem(migrationKey, "1");
+    window.localStorage.setItem(storageKey(migrationKey), "1");
     return;
   }
 
@@ -942,7 +949,7 @@ export async function syncPages(userId: string): Promise<void> {
   savePages(remotePages.map(rowToPage));
 
   if (typeof window !== "undefined" && !alreadyMigrated) {
-    window.localStorage.setItem(migrationKey, "1");
+    window.localStorage.setItem(storageKey(migrationKey), "1");
   }
 }
 
@@ -1023,7 +1030,7 @@ const PROGRESS_MIGRATION_KEY = "lamplit.diary.progressMigrated.v1";
 function readJSON<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = window.localStorage.getItem(storageKey(key));
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
   } catch {
@@ -1034,7 +1041,7 @@ function readJSON<T>(key: string, fallback: T): T {
 function writeJSON(key: string, value: unknown) {
   if (typeof window === "undefined") return;
   try {
-    window.localStorage.setItem(key, JSON.stringify(value));
+    window.localStorage.setItem(storageKey(key), JSON.stringify(value));
   } catch {
     // ignore
   }
@@ -1190,7 +1197,7 @@ export async function migrateTasksToSupabase(
   if (typeof window === "undefined") return false;
 
   const alreadyMigrated =
-    window.localStorage.getItem(migrationKey) === "true";
+    window.localStorage.getItem(storageKey(migrationKey)) === "true";
 
   if (alreadyMigrated) {
     await syncTasks(userId);
@@ -1224,7 +1231,7 @@ export async function migrateTasksToSupabase(
     }
   }
 
-  window.localStorage.setItem(migrationKey, "true");
+  window.localStorage.setItem(storageKey(migrationKey), "true");
 
   await syncTasks(userId);
 
