@@ -149,7 +149,7 @@ function GuestChatWindow({ sessionId, name, onFirstMessage }: { sessionId: strin
       {historyLoading && <p className="mt-6 text-center text-[13px] text-ink-soft">Loading conversation…</p>}
       {!historyLoading && !messages.length && <p className="mt-6 text-center font-serif text-[17px] leading-relaxed text-ink-soft">Hey{name ? " " + name : ""} — how&apos;s your day going?</p>}
       {messages.map((message: UIMessage) => <Bubble key={message.id} role={message.role} text={textOf(message)} timestamp={messageTimes[message.id]} />)}
-      {status === "submitted" && <Bubble role="assistant" text="…" />}
+      {busy && <ThinkingIndicator />}
       {error && <p className="rounded-2xl bg-alert/10 px-3 py-2 text-[12px] text-alert">{error}</p>}
     </div>
     <div className="glass mt-3 flex items-end gap-2 rounded-3xl p-2 ring-1 ring-white/70">
@@ -881,7 +881,7 @@ function ChatWindow({
           />
         ))}
 
-        {status === "submitted" && <Bubble role="assistant" text="…" />}
+        {busy && <ThinkingIndicator />}
 
         {error && (
           <p className="rounded-2xl bg-alert/10 px-3 py-2 text-[12px] text-alert">
@@ -993,6 +993,12 @@ function formatMessageTimestamp(timestamp?: string): string {
   return `${years} ${years === 1 ? "year" : "years"} ago`;
 }
 
+function ThinkingIndicator() {
+  return <div className="flex w-fit items-center gap-2 rounded-2xl bg-white/55 px-3.5 py-2.5 ring-1 ring-ink/5" aria-label="Lumen is thinking">
+    <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-ink-soft">Lumen is thinking</span>
+    <span className="flex items-center gap-1"><i className="thinking-dot"/><i className="thinking-dot thinking-dot-delay-1"/><i className="thinking-dot thinking-dot-delay-2"/></span>
+  </div>;
+}
 function Bubble({ role, text, timestamp }: { role: string; text: string; timestamp?: string | undefined }) {
   if (!text) return null;
 
