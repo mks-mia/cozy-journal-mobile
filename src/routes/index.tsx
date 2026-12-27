@@ -466,7 +466,7 @@ function DiaryApp() {
         style={{ animationDelay: "3s" }}
       />
 
-      <div className={`relative z-10 flex flex-col px-5 pb-28 pt-5 ${view === "friend"
+      <div className={`relative z-10 mx-auto flex w-full max-w-[1600px] flex-col px-5 pb-28 pt-5 sm:px-6 lg:px-10 xl:px-12 2xl:px-16 ${view === "friend"
                                                                         ? "h-dvh min-h-0 overflow-hidden"
                                                                         : "min-h-dvh"
                                                                     }`}
@@ -955,7 +955,7 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
             className="mt-2 w-full rounded-xl bg-white/70 px-4 py-2.5 font-sans text-[13px] text-ink ring-1 ring-ink/10 placeholder:text-ink-soft/60 focus:outline-none focus:ring-2 focus:ring-lamplight/40" />
         )}
 
-        <div className="mt-2 grid grid-cols-1 2xl:grid-cols-2 gap-2">
+        <div className="mt-3 grid grid-cols-1 gap-4 xl:grid-cols-2">
           {trackers.length === 0 && !addingTracker && (
             <p className="font-sans text-[13px] leading-relaxed text-ink-soft">
               Add something you want to keep up daily — water glasses, pages read, minutes walked —
@@ -1300,7 +1300,7 @@ function TasksView({
       <PageTitle eyebrow="To do" title="Tasks" meta={`${open} open`} />
 
       <form
-        className="mt-4 w-full 2xl:mx-auto 2xl:w-[70%]"
+        className="mt-4 w-full xl:mx-auto xl:w-[70%]"
         onSubmit={(e) => {
           e.preventDefault();
           submit();
@@ -2469,7 +2469,7 @@ function StatsView() {
             </div>
           </section>
 
-          <section className="mt-4 grid grid-cols-1 2xl:grid-cols-2 gap-3">
+          <section className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
             {trackers.map((t) => {
               const todayPct = dayPct(progress[today]?.[t.id], t.target);
               const week = averageOver(t.id, t.target, days7);
