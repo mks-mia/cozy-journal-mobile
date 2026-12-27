@@ -1365,27 +1365,29 @@ function TasksView({
             body="Add a task above. Give it a deadline and Lamplit will nudge you as it draws closer."
           />
         ) : (
-          {taskLayout === "floating" ? (
-            <>
-              <div className="xl:hidden space-y-4">
+          <>
+            {taskLayout === "floating" ? (
+              <>
+                <div className="xl:hidden space-y-4">
+                  <TaskGroup label="Overdue" tasks={buckets.overdue} now={now} userId={userId} onChanged={onChanged} />
+                  <TaskGroup label="Today" tasks={buckets.today} now={now} userId={userId} onChanged={onChanged} />
+                  <TaskGroup label="Upcoming" tasks={buckets.upcoming} now={now} userId={userId} onChanged={onChanged} />
+                  <TaskGroup label="No deadline" tasks={buckets.someday} now={now} userId={userId} onChanged={onChanged} />
+                </div>
+                <div className="hidden xl:block xl:h-full">
+                  <FloatingTasks tasks={openTasks} now={now} userId={userId} onChanged={onChanged} />
+                </div>
+              </>
+            ) : (
+              <div className="space-y-4">
                 <TaskGroup label="Overdue" tasks={buckets.overdue} now={now} userId={userId} onChanged={onChanged} />
                 <TaskGroup label="Today" tasks={buckets.today} now={now} userId={userId} onChanged={onChanged} />
                 <TaskGroup label="Upcoming" tasks={buckets.upcoming} now={now} userId={userId} onChanged={onChanged} />
                 <TaskGroup label="No deadline" tasks={buckets.someday} now={now} userId={userId} onChanged={onChanged} />
               </div>
-              <div className="hidden xl:block xl:h-full"><FloatingTasks tasks={openTasks} now={now} userId={userId} onChanged={onChanged} /></div>
-            </>
-          ) : (
-            <div className="space-y-4">
-              <TaskGroup label="Overdue" tasks={buckets.overdue} now={now} userId={userId} onChanged={onChanged} />
-              <TaskGroup label="Today" tasks={buckets.today} now={now} userId={userId} onChanged={onChanged} />
-              <TaskGroup label="Upcoming" tasks={buckets.upcoming} now={now} userId={userId} onChanged={onChanged} />
-              <TaskGroup label="No deadline" tasks={buckets.someday} now={now} userId={userId} onChanged={onChanged} />
-            </div>
-          )}
-
+            )}
             {buckets.done.length > 0 && (
-              <div>
+              <div className="mt-4">
                 <button
                   onClick={() => setShowDone((v) => !v)}
                   className="font-mono text-[10px] uppercase tracking-[0.16em] text-ink-soft"
@@ -1401,7 +1403,7 @@ function TasksView({
                 )}
               </div>
             )}
-          </div>
+          </>
         )}
       </section>
     </>
