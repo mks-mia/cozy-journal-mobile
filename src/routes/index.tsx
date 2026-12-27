@@ -1433,7 +1433,7 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
         if(body.y<=0 || body.y+body.size>=arena.clientHeight){body.vy*=-1;body.y=Math.max(0,Math.min(arena.clientHeight-body.size,body.y));}
       }
       for(let i=0;i<bodies.length;i++) for(let j=i+1;j<bodies.length;j++){
-        const a=bodies[i]!,b=bodies[j]!,dx=b.x-b.x+b.x-(a.x+a.size/2)-(b.x+b.size/2),dy=(b.y+b.size/2)-(a.y+a.size/2);
+        const a=bodies[i]!,b=bodies[j]!,dx=(b.x+b.size/2)-(a.x+a.size/2),dy=(b.y+b.size/2)-(a.y+a.size/2);
         const dist=Math.hypot(dx,dy),min=(a.size+b.size)/2;
         if(dist>0&&dist<min){const nx=dx/dist,ny=dy/dist,over=(min-dist)/2;a.x-=nx*over;a.y-=ny*over;b.x+=nx*over;b.y+=ny*over;const av=a.vx*nx+a.vy*ny,bv=b.vx*nx+b.vy*ny;a.vx+=(bv-av)*nx;a.vy+=(bv-av)*ny;b.vx+=(av-bv)*nx;b.vy+=(av-bv)*ny;}
       }
