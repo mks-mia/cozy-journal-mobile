@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { createGroq } from "@ai-sdk/groq";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
-import { convertToModelMessages, streamText, type UIMessage } from "ai";
+import { convertToModelMessages, stepCountIs, streamText, tool, type UIMessage } from "ai";
+import { z } from "zod";
 
 type ChatRequestBody = {
   messages?: unknown;
@@ -73,25 +74,21 @@ async function loadAllUserRows(
   return rows;
 }
 
-async function loadPersonalContext(accessToken: string): Promise<PersonalContext> {
+async function getAuthenticatedSupabase(accessToken: string) {
   const supabaseUrl = import.meta.env["VITE_PUBLIC_SUPABASE_URL"];
   const supabaseKey = import.meta.env["VITE_PUBLIC_SUPABASE_PUBLISHABLE_KEY"];
-
-  if (!supabaseUrl || !supabaseKey) {
-    throw new Error("Supabase is not configured on the server.");
-  }
-
+  if (!supabaseUrl || !supabaseKey) throw new Error("Supabase is not configured on the server.");
   const supabase = createSupabaseClient(supabaseUrl, supabaseKey, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { headers: { Authorization: `Bearer ${accessToken}` } },
   });
+  const { data, error } = await supabase.auth.getUser(accessToken);
+  if (error || !data.user) throw new Error("Your session could not be verified. Please sign in again.");
+  return { supabase, userId: data.user.id };
+}
 
-  const { data: authData, error: authError } = await supabase.auth.getUser(accessToken);
-  if (authError || !authData.user) {
-    throw new Error("Your session could not be verified. Please sign in again.");
-  }
-
-  const userId = authData.user.id;
+async function loadPersonalContext(accessToken: string): Promise<PersonalContext> {
+  const { supabase, userId } = await getAuthenticatedSupabase(accessToken);
   const [diaryPages, dailyLogs, tasks, trackers, trackerProgress] = await Promise.all([
     loadAllUserRows(supabase, "diary_pages", userId, "updated_at", false),
     loadAllUserRows(supabase, "daily_logs", userId, "created_at", false),
@@ -99,8 +96,106 @@ async function loadPersonalContext(accessToken: string): Promise<PersonalContext
     loadAllUserRows(supabase, "trackers", userId, "created_at", true),
     loadAllUserRows(supabase, "tracker_progress", userId, "date", false),
   ]);
-
   return { diaryPages, dailyLogs, tasks, trackers, trackerProgress };
+}
+
+function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, userId: string) {
+  const createTaskRecord = async (title: string, dueAt: string | null) => {
+    const { data, error } = await supabase.from("tasks").insert({
+      user_id: userId,
+      title: title.trim(),
+      due_at: dueAt,
+      completed: false,
+      completed_at: null,
+      notified: [],
+    }).select("*").single();
+    if (error) return { success: false, message: error.message };
+    return { success: true, task: data, message: "Task saved to the user's Lamplit task list." };
+  };
+
+  return {
+    createTask: tool({
+      description: "Create and save a task in the signed-in user's Lamplit task list. Use only when the user clearly asks you to add or create a task. Include a due date/time only when the user specifies one; otherwise use null.",
+      inputSchema: z.object({
+        title: z.string().trim().min(1).max(180),
+        dueAt: z.string().datetime().nullable(),
+      }),
+      execute: async ({ title, dueAt }) => createTaskRecord(title, dueAt),
+    }),
+    createReminder: tool({
+      description: "Create a dated reminder in Lamplit. Reminders are saved as tasks with a due date/time, so they appear in Tasks and use the existing deadline reminder system. Only create one when the user clearly asks to be reminded. Device notifications still depend on the user's permission and reminder settings.",
+      inputSchema: z.object({
+        title: z.string().trim().min(1).max(180),
+        remindAt: z.string().datetime(),
+      }),
+      execute: async ({ title, remindAt }) => {
+        const result = await createTaskRecord(title, remindAt);
+        if (!result.success) return result;
+        const { data: settings } = await supabase.from("user_settings").select("reminders_enabled").eq("user_id", userId).maybeSingle();
+        return {
+          ...result,
+          reminderEnabled: Boolean(settings?.reminders_enabled),
+          message: settings?.reminders_enabled
+            ? "Reminder saved as a dated task. The user's existing reminder setting is enabled."
+            : "Reminder saved as a dated task. The user must enable device reminders in Lamplit Settings to receive notifications.",
+        };
+      },
+    }),
+    createTrackerAction: tool({
+      description: "Create a new daily action tracker in Lamplit, such as reading, exercise, water, or study. Use only when the user asks to add a tracker or daily action. Ask for a daily target if they have not provided one.",
+      inputSchema: z.object({
+        name: z.string().trim().min(1).max(100),
+        target: z.number().int().min(1).max(100000),
+        unit: z.string().max(40),
+        initialValue: z.number().int().min(0).max(100000),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      }),
+      execute: async ({ name, target, unit, initialValue, date }) => {
+        const { data: tracker, error } = await supabase.from("trackers").insert({
+          user_id: userId,
+          name: name.trim(),
+          target,
+          unit: unit.trim(),
+        }).select("*").single();
+        if (error || !tracker) return { success: false, message: error?.message ?? "Unable to create tracker." };
+        if (initialValue > 0) {
+          const day = date ?? (() => {
+            const now = new Date();
+            return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+          })();
+          const { error: progressError } = await supabase.from("tracker_progress").upsert({
+            user_id: userId,
+            tracker_id: tracker.id,
+            date: day,
+            value: initialValue,
+          }, { onConflict: "user_id,tracker_id,date" });
+          if (progressError) return { success: false, message: "Tracker was created, but its starting progress could not be saved: " + progressError.message, tracker };
+        }
+        return { success: true, tracker, message: "Daily action tracker saved to Lamplit." };
+      },
+    }),
+    addDailyLog: tool({
+      description: "Add a note to the user's Lamplit Daily Log. Use only when the user asks you to record, log, or add something to their daily log. Use today's local date unless the user specifies another date.",
+      inputSchema: z.object({
+        content: z.string().trim().min(1).max(4000),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      }),
+      execute: async ({ content, date }) => {
+        const now = new Date();
+        const day = date ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+        const time = `${String(now.getHours()).padStart(2, "0")} : ${String(now.getMinutes()).padStart(2, "0")}`;
+        const { data, error } = await supabase.from("daily_logs").insert({
+          user_id: userId,
+          date: day,
+          time,
+          content: content.trim(),
+          created_at: now.toISOString(),
+        }).select("*").single();
+        if (error) return { success: false, message: error.message };
+        return { success: true, log: data, message: "Daily log entry saved to Lamplit." };
+      },
+    }),
+  };
 }
 
 export const Route = createFileRoute("/api/chat")({
@@ -119,9 +214,12 @@ export const Route = createFileRoute("/api/chat")({
 
         const messages = body.messages as UIMessage[];
         let personalContext: PersonalContext | undefined;
+        let writeTools: ReturnType<typeof createLamplitTools> | undefined;
 
         if (typeof body.accessToken === "string" && body.accessToken.length > 0) {
           try {
+            const authenticated = await getAuthenticatedSupabase(body.accessToken);
+            writeTools = createLamplitTools(authenticated.supabase, authenticated.userId);
             personalContext = await loadPersonalContext(body.accessToken);
           } catch (error) {
             const message = error instanceof Error ? error.message : "Unable to load your Lamplit data.";
@@ -133,8 +231,14 @@ export const Route = createFileRoute("/api/chat")({
         const groq = createGroq({ apiKey: key });
         const result = streamText({
           model: groq("openai/gpt-oss-20b"),
-          system: systemPrompt(typeof body.name === "string" ? body.name : "", personalContext),
+          system: [
+            systemPrompt(typeof body.name === "string" ? body.name : "", personalContext),
+            "When the signed-in user explicitly asks you to add a task, reminder, tracker action, or daily log entry, use the matching Lamplit tool to save it. Do not say it was saved unless the tool returns success. Ask a short follow-up if a required detail such as a reminder date/time or tracker target is missing. Reminders are saved as dated tasks; device notifications depend on the user's existing settings.",
+            writeTools ? "You can create records in the authenticated user's Lamplit account using the available tools. Never create records without the user's request." : "This is a guest or unauthenticated chat. You cannot write to saved Lamplit data. Do not claim to have added or saved tasks, reminders, trackers, or logs.",
+          ].join("\n\n"),
           messages: await convertToModelMessages(messages),
+          tools: writeTools,
+          stopWhen: writeTools ? stepCountIs(5) : undefined,
           abortSignal: request.signal,
         });
 
