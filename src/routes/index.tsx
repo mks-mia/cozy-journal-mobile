@@ -989,7 +989,7 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
                             className="min-w-0 flex-1 rounded-lg bg-white/70 px-2 py-1.5 font-mono text-[12px] text-ink ring-1 ring-ink/15 focus:outline-none" />
                         </div>
                         <div className="flex items-center gap-3">
-                          <button type="submit" className="font-mono text-[10px] uppercase text-lamplight">Save</button>
+                          <button type="submit" disabled={!editingTrackerName.trim()} className="rounded-full bg-ink px-4 py-2 font-mono text-[10px] uppercase tracking-[0.12em] text-vellum disabled:opacity-40">Save changes</button>
                           <button type="button" onClick={() => { setEditingTrackerId(null); setEditingTrackerName(""); }}
                             className="font-mono text-[10px] uppercase text-ink-soft">Cancel</button>
                         </div>
@@ -2237,7 +2237,7 @@ function BottomNav({
   }`;
 
   return (
-    <nav className={`glass fixed inset-x-5 bottom-0 z-40 flex items-center gap-1 rounded-[24px] p-2 pb-[calc(env(safe-area-inset-bottom)+12px)] ring-1 ring-white/70 transition-colors duration-200 ${isScrolled ? "bg-vellum/95 backdrop-blur-2xl" : "bg-vellum/70"}`}>
+    <nav style={isScrolled ? { background: "var(--vellum)", borderColor: "var(--line)" } : undefined} className="glass fixed inset-x-5 bottom-0 z-40 flex items-center gap-1 rounded-[24px] p-2 pb-[calc(env(safe-area-inset-bottom)+12px)] ring-1 ring-white/70 transition-colors duration-200">
       <button onClick={onDiary} className={item(tab === "diary", guideStep === 0)}>
         <BookOpen size={21} strokeWidth={1.8} />
         <span className="text-[10px] font-medium">Diary</span>
