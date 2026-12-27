@@ -133,6 +133,16 @@ export function getLogs(): LogEntry[] {
   return loadLogs().sort((a, b) => b.createdAt - a.createdAt);
 }
 
+export function addLog(content: string, date = todayKey()): LogEntry {
+  const entry: LogEntry = { id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, date, time: formatNow(), content, createdAt: Date.now() };
+  saveLogs([entry, ...loadLogs()]);
+  return entry;
+}
+
+export function deleteLog(id: string) {
+  saveLogs(loadLogs().filter((entry) => entry.id !== id));
+}
+
 type DailyLogRow = {
   id: string;
   date: string;
