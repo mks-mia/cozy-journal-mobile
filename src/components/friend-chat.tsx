@@ -31,6 +31,7 @@ export function FriendChat({ name }: { name: string }) {
 
 const GUEST_SESSIONS = "lamplit.chat.sessions.v1.guest";
 const guestMessagesKey = (id: string) => "lamplit.chat.messages.v1.guest." + id;
+const guestMessageTimesKey = (id: string) => "lamplit.chat.message-times.v1.guest." + id;
 
 function GuestFriendChat({ name }: { name: string }) {
   const [sessions, setSessions] = useState<Session[]>(() => {
@@ -56,6 +57,7 @@ function GuestFriendChat({ name }: { name: string }) {
   };
   const removeSession = (id: string) => {
     localStorage.removeItem(guestMessagesKey(id));
+    localStorage.removeItem(guestMessageTimesKey(id));
     const remaining = sessions.filter((item) => item.id !== id);
     if (remaining.length) {
       setSessions(remaining);
@@ -87,6 +89,7 @@ function GuestChatWindow({ sessionId, name, onFirstMessage }: { sessionId: strin
   const [input, setInput] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [messageTimes, setMessageTimes] = useState<Record<string, string>>({});
   const boxRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const transport = useMemo(() => new DefaultChatTransport({ api: "/api/chat", body: { name } }), [name]);
@@ -99,6 +102,8 @@ function GuestChatWindow({ sessionId, name, onFirstMessage }: { sessionId: strin
   useEffect(() => {
     try {
       const raw = localStorage.getItem(guestMessagesKey(sessionId));
+      const savedTimes = localStorage.getItem(guestMessageTimesKey(sessionId));
+      setMessageTimes(savedTimes ? JSON.parse(savedTimes) as Record<string, string> : {});
       setMessages(raw ? JSON.parse(raw) as UIMessage[] : []);
     } catch { setMessages([]); }
     setHistoryLoading(false);
@@ -108,6 +113,22 @@ function GuestChatWindow({ sessionId, name, onFirstMessage }: { sessionId: strin
   useEffect(() => {
     if (!historyLoading && !busy) localStorage.setItem(guestMessagesKey(sessionId), JSON.stringify(messages));
   }, [messages, historyLoading, busy, sessionId]);
+
+  useEffect(() => {
+    if (historyLoading || messages.length === 0) return;
+    setMessageTimes((current) => {
+      const next = { ...current };
+      let changed = false;
+      for (const message of messages) {
+        if (!next[message.id]) {
+          next[message.id] = new Date().toISOString();
+          changed = true;
+        }
+      }
+      if (changed) localStorage.setItem(guestMessageTimesKey(sessionId), JSON.stringify(next));
+      return changed ? next : current;
+    });
+  }, [messages, historyLoading, sessionId]);
 
   useEffect(() => {
     boxRef.current?.scrollTo({ top: boxRef.current.scrollHeight, behavior: "smooth" });
@@ -127,7 +148,7 @@ function GuestChatWindow({ sessionId, name, onFirstMessage }: { sessionId: strin
     <div ref={boxRef} className="glass mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain touch-pan-y rounded-3xl p-4 ring-1 ring-white/70 [ -webkit-overflow-scrolling:touch ]">
       {historyLoading && <p className="mt-6 text-center text-[13px] text-ink-soft">Loading conversation…</p>}
       {!historyLoading && !messages.length && <p className="mt-6 text-center font-serif text-[17px] leading-relaxed text-ink-soft">Hey{name ? " " + name : ""} — how&apos;s your day going?</p>}
-      {messages.map((message: UIMessage) => <Bubble key={message.id} role={message.role} text={textOf(message)} />)}
+      {messages.map((message: UIMessage) => <Bubble key={message.id} role={message.role} text={textOf(message)} timestamp={messageTimes[message.id]} />)}
       {status === "submitted" && <Bubble role="assistant" text="…" />}
       {error && <p className="rounded-2xl bg-alert/10 px-3 py-2 text-[12px] text-alert">{error}</p>}
     </div>
@@ -580,7 +601,7 @@ function ChatWindow({
 
       const { data, error: loadError } = await supabase
         .from("chat_messages")
-        .select("id, client_message_id, role, content")
+        .select("id, client_message_id, role, content, created_at")
         .eq("user_id", user.id)
         .eq("session_id", sessionId)
         .order("created_at", { ascending: true });
@@ -599,6 +620,7 @@ function ChatWindow({
           id: row.client_message_id ?? row.id,
           role: row.role as "user" | "assistant",
           parts: [{ type: "text" as const, text: row.content }],
+          createdAt: row.created_at,
         }));
         const uniqueMessages = Array.from(
           new Map(loadedMessages.map((message) => [message.id, message])).values(),
@@ -638,6 +660,7 @@ function ChatWindow({
             user_id: string;
             role: "user" | "assistant";
             content: string;
+            created_at: string;
           };
 
           // Only accept messages belonging to this account.
@@ -649,6 +672,7 @@ function ChatWindow({
             id: messageId,
             role: row.role,
             parts: [{ type: "text", text: row.content }],
+            createdAt: row.created_at,
           };
 
           setMessages((previous) => {
@@ -837,6 +861,7 @@ function ChatWindow({
             key={message.id}
             role={message.role}
             text={textOf(message)}
+            timestamp={(message as UIMessage & { createdAt?: string }).createdAt}
           />
         ))}
 
@@ -929,13 +954,13 @@ function linkify(text: string, mine: boolean) {
   });
 }
 
-function Bubble({ role, text }: { role: string; text: string }) {
+function Bubble({ role, text, timestamp }: { role: string; text: string; timestamp?: string }) {
   if (!text) return null;
 
   const mine = role === "user";
 
   return (
-    <div className={mine ? "flex justify-end" : "flex justify-start"}>
+    <div className={`flex flex-col ${mine ? "items-end" : "items-start"}`}>
       <p
         className={`max-w-[82%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-[15px] leading-relaxed ${
           mine
@@ -945,6 +970,9 @@ function Bubble({ role, text }: { role: string; text: string }) {
       >
         {linkify(text, mine)}
       </p>
+      <span className="mt-1 px-1 font-mono text-[9px] text-ink-soft/75">
+        {new Date(timestamp ?? Date.now()).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+      </span>
     </div>
   );
 }
