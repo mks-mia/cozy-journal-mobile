@@ -146,8 +146,8 @@ function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, u
       inputSchema: z.object({
         name: z.string().trim().min(1).max(100),
         target: z.number().int().min(1).max(100000),
-        unit: z.string().max(40),
-        initialValue: z.number().int().min(0).max(100000),
+        unit: z.string().max(40).default(""),
+        initialValue: z.number().int().min(0).max(100000).default(0),
         date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       }),
       execute: async ({ name, target, unit, initialValue, date }) => {
