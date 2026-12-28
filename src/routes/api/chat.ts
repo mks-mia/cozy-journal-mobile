@@ -87,16 +87,69 @@ async function getAuthenticatedSupabase(accessToken: string) {
   return { supabase, userId: data.user.id };
 }
 
-async function loadPersonalContext(accessToken: string): Promise<PersonalContext> {
+function messageText(message: UIMessage): string {
+  return (message.parts ?? [])
+    .filter((part) => part.type === "text")
+    .map((part) => part.text)
+    .join(" ");
+}
+
+function relevantRows(rows: unknown[], query: string, limit: number): unknown[] {
+  const terms = [...new Set(
+    query.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [],
+  )].filter((term) => !["the", "and", "for", "with", "that", "this", "from", "have", "what", "when", "how", "can", "you", "your", "about"].includes(term));
+
+  const ranked = rows.map((row, index) => {
+    const serialized = JSON.stringify(row);
+    const normalized = serialized.toLowerCase();
+    const score = terms.reduce((total, term) => total + (normalized.includes(term) ? 1 : 0), 0);
+    return { row, index, score };
+  });
+
+  ranked.sort((a, b) => b.score - a.score || a.index - b.index);
+  return ranked.slice(0, limit).map(({ row }) => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) return row;
+    const compact = { ...(row as Record<string, unknown>) };
+    for (const [key, value] of Object.entries(compact)) {
+      if (typeof value === "string" && value.length > 1800) {
+        compact[key] = value.slice(0, 1800) + "… [entry shortened; full record remains in Supabase]";
+      }
+    }
+    return compact;
+  });
+}
+
+async function loadPersonalContext(accessToken: string, query: string): Promise<PersonalContext> {
   const { supabase, userId } = await getAuthenticatedSupabase(accessToken);
-  const [diaryPages, dailyLogs, tasks, trackers, trackerProgress] = await Promise.all([
+  const [allDiaryPages, allDailyLogs, allTasks, allTrackers, allTrackerProgress] = await Promise.all([
     loadAllUserRows(supabase, "diary_pages", userId, "updated_at", false),
     loadAllUserRows(supabase, "daily_logs", userId, "created_at", false),
     loadAllUserRows(supabase, "tasks", userId, "created_at", false),
     loadAllUserRows(supabase, "trackers", userId, "created_at", true),
     loadAllUserRows(supabase, "tracker_progress", userId, "date", false),
   ]);
-  return { diaryPages, dailyLogs, tasks, trackers, trackerProgress };
+
+  // Retrieve the full database history, but send only the most relevant subset
+  // to Groq. This preserves access to older records without exceeding TPM limits.
+  const context: PersonalContext = {
+    diaryPages: relevantRows(allDiaryPages, query, 4),
+    dailyLogs: relevantRows(allDailyLogs, query, 8),
+    tasks: relevantRows(allTasks, query, 18),
+    trackers: relevantRows(allTrackers, query, 15),
+    trackerProgress: relevantRows(allTrackerProgress, query, 35),
+  };
+
+  // Keep a hard ceiling on serialized database context, independent of diary size.
+  const maxCharacters = 15000;
+  while (JSON.stringify(context).length > maxCharacters) {
+    const largest = (Object.keys(context) as (keyof PersonalContext)[])
+      .filter((key) => context[key].length > (key === "trackers" ? 3 : 1))
+      .sort((a, b) => JSON.stringify(context[b]).length - JSON.stringify(context[a]).length)[0];
+    if (!largest) break;
+    context[largest].pop();
+  }
+
+  return context;
 }
 
 function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, userId: string) {
@@ -220,7 +273,7 @@ export const Route = createFileRoute("/api/chat")({
           try {
             const authenticated = await getAuthenticatedSupabase(body.accessToken);
             writeTools = createLamplitTools(authenticated.supabase, authenticated.userId);
-            personalContext = await loadPersonalContext(body.accessToken);
+            personalContext = await loadPersonalContext(body.accessToken, messages.map(messageText).join("\n").slice(-6000));
           } catch (error) {
             const message = error instanceof Error ? error.message : "Unable to load your Lamplit data.";
             const status = message.startsWith("Your session") ? 401 : 500;
