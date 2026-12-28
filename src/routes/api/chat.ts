@@ -133,8 +133,11 @@ function relevantRows(rows: unknown[], query: string, limit: number): unknown[] 
   });
 }
 
-async function loadPersonalContext(accessToken: string, query: string): Promise<PersonalContext> {
-  const { supabase, userId } = await getAuthenticatedSupabase(accessToken);
+async function loadPersonalContext(
+  supabase: ReturnType<typeof createSupabaseClient>,
+  userId: string,
+  query: string,
+): Promise<PersonalContext> {
   const normalized = query.toLowerCase();
   const asksForDiary = /diary|journal|entry|entries|wrote|written|page|pages|personal history|past experience|remember when/.test(normalized);
   const asksForLogs = /daily log|log entry|logged|logs|what happened|recorded/.test(normalized);
@@ -197,13 +200,15 @@ function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, u
 
   return {
     createTask: tool({
-      description: "Create and save a task in the signed-in user's Lamplit task list. Use only when the user clearly asks you to add or create a task. Include a due date/time only when the user specifies one; otherwise use null.",
+      description: "Create and save a task in the signed-in user's Lamplit task list. A task needs a title and a due date/time. If the user has not supplied a due date and time, ask for them before creating the task. If the user explicitly says the task has no deadline, set noDeadlineConfirmed to true and dueAt to null. Tasks do not have goals, counts, targets, or units.",
       inputSchema: z.object({
         title: z.string().trim().max(180).nullable(),
         dueAt: z.string().datetime().nullable().optional(),
+        noDeadlineConfirmed: z.boolean().optional(),
       }),
-      execute: async ({ title, dueAt }) => {
+      execute: async ({ title, dueAt, noDeadlineConfirmed }) => {
         if (!title?.trim()) return { success: false, needsInformation: true, message: "Ask the user what they want the task to be called. Do not create a task yet." };
+        if (!dueAt && noDeadlineConfirmed !== true) return { success: false, needsInformation: true, message: "Ask the user for the task's due date and time, or whether they want it saved without a deadline. Do not create it yet." };
         return createTaskRecord(title, dueAt ?? null);
       },
     }),
@@ -265,38 +270,88 @@ function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, u
         return { success: true, tracker, message: "Daily action tracker saved to Lamplit." };
       },
     }),
-    deleteLamplitRecord: tool({
-      description: "Delete a task or daily action tracker only after the user has confirmed the exact record name. First ask: Are you sure you wanna delete {name}? Only proceed after a clear yes in the user's latest message.",
+    deleteLamplitRecords: tool({
+      description: "Delete one or more Lamplit tasks and/or daily action trackers. Ask for confirmation once for the entire requested group, naming every record. Only call after the user's clear affirmative confirmation. When multiple records were requested, delete all of them in this single tool call.",
       inputSchema: z.object({
-        recordType: z.enum(["task", "action"]),
-        name: z.string().trim().min(1).max(180),
+        records: z.array(z.object({
+          recordType: z.enum(["task", "action"]),
+          name: z.string().trim().min(1).max(180),
+        })).min(1).max(6),
       }),
-      execute: async ({ recordType, name }) => {
+      execute: async ({ records }) => {
         const recent = messages.slice(-4);
         const lastUser = [...recent].reverse().find((message) => message.role === "user");
         const priorAssistant = [...recent].reverse().find((message) => message.role === "assistant");
         const confirmation = lastUser ? messageText(lastUser).trim().toLowerCase() : "";
-        const confirmed = /^(yes|yes please|confirm|confirmed|do it|delete it|go ahead|yep|yeah|sure)[.! ]*$/.test(confirmation);
+        const confirmed = /^(yes|yeah|yep|sure|confirm|confirmed|do it|delete it|go ahead)(?:[.! ,].*)?$/.test(confirmation);
         const asked = priorAssistant ? messageText(priorAssistant).toLowerCase() : "";
-        if (!confirmed || !asked.includes("sure") || !asked.includes(name.toLowerCase())) {
-          return { success: false, needsConfirmation: true, message: `Ask the user: "Are you sure you wanna delete ${name}?" Do not delete yet.` };
+        const allWereConfirmed = records.every((record) =>
+          asked.includes("sure") && asked.includes(record.name.toLowerCase()),
+        );
+        if (!confirmed || !allWereConfirmed) {
+          const names = records.map((record) => record.name).join(" and ");
+          return { success: false, needsConfirmation: true, message: `Ask once: "Are you sure you wanna delete ${names}?" Do not delete yet.` };
         }
 
-        if (recordType === "task") {
-          const { data: matches, error } = await supabase.from("tasks").select("id,title").eq("user_id", userId).ilike("title", name);
-          if (error) return { success: false, message: error.message };
-          if (!matches?.length) return { success: false, message: `I couldn't find a saved task named ${name}.` };
-          if (matches.length > 1) return { success: false, needsConfirmation: true, message: "More than one task has that name. Ask which one they mean before deleting." };
-          const { error: deleteError } = await supabase.from("tasks").delete().eq("id", matches[0]!.id).eq("user_id", userId);
-          return deleteError ? { success: false, message: deleteError.message } : { success: true, message: `Deleted task: ${name}.` };
+        const uniqueRecords = records.filter((record, index) =>
+          records.findIndex((candidate) =>
+            candidate.recordType === record.recordType &&
+            candidate.name.toLowerCase() === record.name.toLowerCase(),
+          ) === index,
+        );
+
+        const lookups = await Promise.all(uniqueRecords.map(async (record) => {
+          if (record.recordType === "task") {
+            const { data, error } = await supabase.from("tasks")
+              .select("id,title").eq("user_id", userId).ilike("title", record.name);
+            return { record, matches: data ?? [], error };
+          }
+          const { data, error } = await supabase.from("trackers")
+            .select("id,name").eq("user_id", userId).ilike("name", record.name);
+          return { record, matches: data ?? [], error };
+        }));
+
+        const problem = lookups.find((item) => item.error || item.matches.length !== 1);
+        if (problem) {
+          if (problem.error) return { success: false, message: problem.error.message };
+          if (problem.matches.length === 0) return { success: false, message: `I couldn't find the saved ${problem.record.recordType} named ${problem.record.name}. No records were deleted.` };
+          return { success: false, needsClarification: true, message: `More than one ${problem.record.recordType} is named ${problem.record.name}. Ask which one they mean. No records were deleted.` };
         }
 
-        const { data: matches, error } = await supabase.from("trackers").select("id,name").eq("user_id", userId).ilike("name", name);
+        const deletions = await Promise.all(lookups.map(async (item) => {
+          const id = (item.matches[0] as { id: string }).id;
+          const table = item.record.recordType === "task" ? "tasks" : "trackers";
+          const { error } = await supabase.from(table).delete().eq("id", id).eq("user_id", userId);
+          return { record: item.record, success: !error, error: error?.message };
+        }));
+
+        return {
+          success: deletions.every((item) => item.success),
+          deleted: deletions.filter((item) => item.success).map((item) => item.record),
+          failures: deletions.filter((item) => !item.success),
+          message: deletions.map((item) => item.success
+            ? `Deleted ${item.record.recordType}: ${item.record.name}.`
+            : `Could not delete ${item.record.recordType} ${item.record.name}: ${item.error}`).join(" "),
+        };
+      },
+    }),
+    setReminderEnabled: tool({
+      description: "Enable or disable deadline reminders for the signed-in user's Lamplit account when they ask. This changes the saved reminders setting. Enabling the setting does not itself grant browser notification permission; tell the user if they still need to allow notifications in browser settings.",
+      inputSchema: z.object({ enabled: z.boolean() }),
+      execute: async ({ enabled }) => {
+        const { error } = await supabase.from("user_settings").upsert({
+          user_id: userId,
+          reminders_enabled: enabled,
+        }, { onConflict: "user_id" });
         if (error) return { success: false, message: error.message };
-        if (!matches?.length) return { success: false, message: `I couldn't find a saved action named ${name}.` };
-        if (matches.length > 1) return { success: false, needsConfirmation: true, message: "More than one action has that name. Ask which one they mean before deleting." };
-        const { error: deleteError } = await supabase.from("trackers").delete().eq("id", matches[0]!.id).eq("user_id", userId);
-        return deleteError ? { success: false, message: deleteError.message } : { success: true, message: `Deleted action: ${name}.` };
+        return {
+          success: true,
+          enabled,
+          requiresBrowserPermission: enabled,
+          message: enabled
+            ? "Deadline reminders are enabled in the user's Lamplit settings. Browser notification permission may still need to be granted on this device."
+            : "Deadline reminders are disabled in the user's Lamplit settings.",
+        };
       },
     }),
     addDailyLog: tool({
@@ -345,7 +400,20 @@ export const Route = createFileRoute("/api/chat")({
           try {
             const authenticated = await getAuthenticatedSupabase(body.accessToken);
             writeTools = createLamplitTools(authenticated.supabase, authenticated.userId, messages);
-            personalContext = await loadPersonalContext(body.accessToken, messages.map(messageText).join("\n").slice(-6000));
+            const latestUserText = [...messages].reverse().find((message) => message.role === "user");
+            const query = latestUserText ? messageText(latestUserText) : "";
+            const isRecordMutation =
+              /\b(add|create|delete|remove|make|enable|disable|turn on|turn off|switch on|switch off)\b/i.test(query) &&
+              /\b(task|action|tracker|reminder)s?\b/i.test(query);
+            // CRUD tools query only the exact records they need. Avoid loading
+            // entire diary/task/tracker history before a simple write request.
+            if (!isRecordMutation) {
+              personalContext = await loadPersonalContext(
+                authenticated.supabase,
+                authenticated.userId,
+                messages.map(messageText).join("\n").slice(-6000),
+              );
+            }
           } catch (error) {
             const message = error instanceof Error ? error.message : "Unable to load your Lamplit data.";
             const status = message.startsWith("Your session") ? 401 : 500;
@@ -358,8 +426,8 @@ export const Route = createFileRoute("/api/chat")({
           model: groq("openai/gpt-oss-20b"),
           system: [
             systemPrompt(typeof body.name === "string" ? body.name : "", personalContext),
-            "When the signed-in user asks to create a task but has not supplied a task name, ask what the task should be called. Never use your own clarification question as the task title, and never invent a title. If the task name is provided, create it immediately; a due date is optional. For a new action tracker, collect both the action name and daily target number before creating it; if either is missing, ask only for the missing detail and do not create anything. A unit is optional. For delete requests, identify the exact task/action and ask 'Are you sure you wanna delete {name}?' first. Delete only after the user clearly confirms in their next message. Use the delete tool and do not claim success unless it confirms deletion. For reminders, ask for missing title or date/time; reminders are saved as dated tasks. Device notifications depend on the user's existing settings. Keep task/action operations brief and avoid unnecessary tool calls.",
-            writeTools ? "You can create records in the authenticated user's Lamplit account using the available tools. Never create records without the user's request." : "This is a guest or unauthenticated chat. You cannot write to saved Lamplit data. Do not claim to have added or saved tasks, reminders, trackers, or logs.",
+            "For tasks: ask for a task title if missing, then ask for the due date AND time if the user has not provided them. If the user explicitly wants no deadline, save with noDeadlineConfirmed=true and dueAt=null. Tasks do not have goals, counts, targets, or units. Never invent task details or use your own clarification as a title. For daily action trackers: collect the action name and daily target number; a unit is optional. If the user asks to add both a task and an action, handle both in the same turn and ask one combined clarification only for missing details. For deleting: identify every requested task/action, ask once for confirmation naming all records (for example, 'Are you sure you wanna delete both Reading and Buy milk?'), then after the user's yes call deleteLamplitRecords exactly once with every requested record. Do not ask for confirmation again for the second item. For reminder settings: use setReminderEnabled when the user asks to enable or disable reminders; explain that browser notification permission may still be required. Reminders created as tasks need a title and date/time. Keep CRUD responses brief and do not claim success unless the tool confirms it.",
+            writeTools ? "This is a signed-in account. You can write tasks, action trackers, and reminder settings using the tools. Never create, change, or delete records unless the user asks." : "This is guest mode or an unauthenticated chat. You cannot save tasks, action trackers, reminders, or logs from Lumen in guest mode. If the user asks you to add, edit, delete, or change one of these, clearly explain that AI record management is available only after signing in. Do not imply that an operation was completed, and do not call unavailable tools.",
           ].join("\n\n"),
           messages: await convertToModelMessages(limitConversation(messages)),
           tools: writeTools,
