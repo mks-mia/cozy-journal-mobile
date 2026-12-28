@@ -2685,13 +2685,13 @@ function StatsView() {
               return (
                 <article key={t.id} className="glass rounded-[20px] p-4 ring-1 ring-white/70">
                   <div className="flex items-baseline justify-between gap-2">
-                    <h3 className="font-serif text-[18px] font-semibold text-ink">{t.name}</h3>
+                    <div className="flex min-w-0 items-baseline gap-2">
+                      <h3 className="font-serif text-[18px] font-semibold text-ink">{t.name}</h3>
+                      <span className="shrink-0 font-mono text-[10px] text-ink-soft">{allTimeTotal} total</span>
+                    </div>
                     <div className="text-right">
                       <p className="font-mono text-[11px] text-ink-soft">
                         {progress[today]?.[t.id] ?? 0} / {t.target} {t.unit}
-                      </p>
-                      <p className="mt-0.5 font-mono text-[9px] uppercase tracking-wide text-ink-soft/75">
-                        {allTimeTotal} total completed
                       </p>
                     </div>
                   </div>
@@ -2702,7 +2702,7 @@ function StatsView() {
                       const p = dayPct(actual, t.target);
                       return (
                         <div key={d} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${shortDate(d)} — ${actual} / ${t.target} ${t.unit}`}>
-                          <span className="font-mono text-[8px] leading-none text-ink-soft">{actual > 0 ? actual : ""}</span>
+                          
                           <div className={`w-full rounded-sm transition-colors ${actual > 0 ? "bg-lamplight" : "bg-[#A58AB9]/25"}`} style={{ height: `${Math.max(3, p * 28)}px` }} />
                         </div>
                       );
