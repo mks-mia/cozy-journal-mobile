@@ -403,7 +403,7 @@ export const Route = createFileRoute("/api/chat")({
             const latestUserText = [...messages].reverse().find((message) => message.role === "user");
             const query = latestUserText ? messageText(latestUserText) : "";
             const isRecordMutation =
-              /\b(add|create|delete|remove|make|enable|disable|turn on|turn off|switch on|switch off)\b/i.test(query) &&
+              /\b(add|create|delete|remove|make|enable|disable|turn on|turn off|switch on|switch off|start|stop|activate|deactivate)\b/i.test(query) &&
               /\b(task|action|tracker|reminder)s?\b/i.test(query);
             // CRUD tools query only the exact records they need. Avoid loading
             // entire diary/task/tracker history before a simple write request.
@@ -431,7 +431,7 @@ export const Route = createFileRoute("/api/chat")({
           ].join("\n\n"),
           messages: await convertToModelMessages(limitConversation(messages)),
           tools: writeTools,
-          stopWhen: writeTools ? stepCountIs(5) : undefined,
+          stopWhen: writeTools ? stepCountIs(3) : undefined,
           abortSignal: request.signal,
         });
 
