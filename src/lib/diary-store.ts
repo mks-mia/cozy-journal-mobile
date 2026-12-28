@@ -41,7 +41,6 @@ export type LogEntry = {
 const STORAGE_KEY = "lamplit.diary.entries.v1";
 const NAME_KEY = "lamplit.diary.userName.v1";
 const LOG_KEY = "lamplit.diary.logs.v1";
-const LOG_MIGRATION_KEY = "lamplit.diary.logsMigrated.v1";
 
 export function getUserName(): string {
   if (typeof window === "undefined") return "";
@@ -174,7 +173,7 @@ function rowToLog(row: DailyLogRow): LogEntry {
   };
 }
 
-// Load logs from Supabase and migrate existing local logs if needed.
+// Load only the signed-in user's logs from Supabase.
 export async function syncLogs(userId: string): Promise<LogEntry[]> {
   const { data: remoteLogs, error } = await supabase
     .from("daily_logs")
@@ -319,7 +318,6 @@ function rowToTask(row: TaskRow): Task {
 
 const TASK_KEY = "lamplit.diary.tasks.v1";
 const REMINDER_KEY = "lamplit.diary.reminders.v1";
-const TASK_MIGRATION_KEY = "lamplit.diary.tasksMigrated.v1";
 
 function loadTasks(): Task[] {
   if (typeof window === "undefined") return [];
@@ -679,7 +677,6 @@ export type DiaryPage = {
 
 const PAGE_KEY = "lamplit.diary.pages.v1";
 const PAGE_MIGRATION_KEY = "lamplit.diary.pagesMigrated.v1";
-const PAGE_CLOUD_MIGRATION_KEY = "lamplit.diary.pagesCloudMigrated.v1";
 
 function loadPages(): DiaryPage[] {
   if (typeof window === "undefined") return [];
@@ -919,8 +916,6 @@ function rowToTracker(row: TrackerRow): Tracker {
 
 const TRACKER_KEY = "lamplit.diary.trackers.v1";
 const PROGRESS_KEY = "lamplit.diary.trackerProgress.v1";
-const TRACKER_MIGRATION_KEY = "lamplit.diary.trackersMigrated.v1";
-const PROGRESS_MIGRATION_KEY = "lamplit.diary.progressMigrated.v1";
 
 function readJSON<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
