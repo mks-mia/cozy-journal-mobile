@@ -184,10 +184,13 @@ function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, u
     createTask: tool({
       description: "Create and save a task in the signed-in user's Lamplit task list. Use only when the user clearly asks you to add or create a task. Include a due date/time only when the user specifies one; otherwise use null.",
       inputSchema: z.object({
-        title: z.string().trim().min(1).max(180),
-        dueAt: z.string().datetime().nullable(),
+        title: z.string().trim().max(180).nullable(),
+        dueAt: z.string().datetime().nullable().optional(),
       }),
-      execute: async ({ title, dueAt }) => createTaskRecord(title, dueAt),
+      execute: async ({ title, dueAt }) => {
+        if (!title?.trim()) return { success: false, needsInformation: true, message: "Ask the user what they want the task to be called. Do not create a task yet." };
+        return createTaskRecord(title, dueAt ?? null);
+      },
     }),
     createReminder: tool({
       description: "Create a dated reminder in Lamplit. Reminders are saved as tasks with a due date/time, so they appear in Tasks and use the existing deadline reminder system. Only create one when the user clearly asks to be reminded. Device notifications still depend on the user's permission and reminder settings.",
@@ -211,21 +214,27 @@ function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, u
     createTrackerAction: tool({
       description: "Create a new daily action tracker in Lamplit, such as reading, exercise, water, or study. Use only when the user asks to add a tracker or daily action. Ask for a daily target if they have not provided one.",
       inputSchema: z.object({
-        name: z.string().trim().min(1).max(100),
-        target: z.number().int().min(1).max(100000),
-        unit: z.string().max(40).default(""),
-        initialValue: z.number().int().min(0).max(100000).default(0),
+        name: z.string().trim().max(100).nullable(),
+        target: z.number().int().min(1).max(100000).nullable(),
+        unit: z.string().max(40).nullable().optional(),
+        initialValue: z.number().int().min(0).max(100000).nullable().optional(),
         date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       }),
       execute: async ({ name, target, unit, initialValue, date }) => {
+        if (!name?.trim() || target == null) {
+          const missing = [!name?.trim() ? "the action name" : "", target == null ? "the daily target number" : ""].filter(Boolean).join(" and ");
+          return { success: false, needsInformation: true, message: `Ask the user for ${missing} before creating the action. Never invent missing values.` };
+        }
+        const safeUnit = unit ?? "";
+        const safeInitialValue = initialValue ?? 0;
         const { data: tracker, error } = await supabase.from("trackers").insert({
           user_id: userId,
           name: name.trim(),
           target,
-          unit: unit.trim(),
+          unit: safeUnit.trim(),
         }).select("*").single();
         if (error || !tracker) return { success: false, message: error?.message ?? "Unable to create tracker." };
-        if (initialValue > 0) {
+        if (safeInitialValue > 0) {
           const day = date ?? (() => {
             const now = new Date();
             return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -234,11 +243,45 @@ function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, u
             user_id: userId,
             tracker_id: tracker.id,
             date: day,
-            value: initialValue,
+            value: safeInitialValue,
           }, { onConflict: "user_id,tracker_id,date" });
           if (progressError) return { success: false, message: "Tracker was created, but its starting progress could not be saved: " + progressError.message, tracker };
         }
         return { success: true, tracker, message: "Daily action tracker saved to Lamplit." };
+      },
+    }),
+    deleteLamplitRecord: tool({
+      description: "Delete a task or daily action tracker only after the user has confirmed the exact record name. First ask: Are you sure you wanna delete {name}? Only proceed after a clear yes in the user's latest message.",
+      inputSchema: z.object({
+        recordType: z.enum(["task", "action"]),
+        name: z.string().trim().min(1).max(180),
+      }),
+      execute: async ({ recordType, name }) => {
+        const recent = messages.slice(-4);
+        const lastUser = [...recent].reverse().find((message) => message.role === "user");
+        const priorAssistant = [...recent].reverse().find((message) => message.role === "assistant");
+        const confirmation = lastUser ? messageText(lastUser).trim().toLowerCase() : "";
+        const confirmed = /^(yes|yes please|confirm|confirmed|do it|delete it|go ahead|yep|yeah|sure)[.! ]*$/.test(confirmation);
+        const asked = priorAssistant ? messageText(priorAssistant).toLowerCase() : "";
+        if (!confirmed || !asked.includes("sure") || !asked.includes(name.toLowerCase())) {
+          return { success: false, needsConfirmation: true, message: `Ask the user: "Are you sure you wanna delete ${name}?" Do not delete yet.` };
+        }
+
+        if (recordType === "task") {
+          const { data: matches, error } = await supabase.from("tasks").select("id,title").eq("user_id", userId).ilike("title", name);
+          if (error) return { success: false, message: error.message };
+          if (!matches?.length) return { success: false, message: `I couldn't find a saved task named ${name}.` };
+          if (matches.length > 1) return { success: false, needsConfirmation: true, message: "More than one task has that name. Ask which one they mean before deleting." };
+          const { error: deleteError } = await supabase.from("tasks").delete().eq("id", matches[0]!.id).eq("user_id", userId);
+          return deleteError ? { success: false, message: deleteError.message } : { success: true, message: `Deleted task: ${name}.` };
+        }
+
+        const { data: matches, error } = await supabase.from("trackers").select("id,name").eq("user_id", userId).ilike("name", name);
+        if (error) return { success: false, message: error.message };
+        if (!matches?.length) return { success: false, message: `I couldn't find a saved action named ${name}.` };
+        if (matches.length > 1) return { success: false, needsConfirmation: true, message: "More than one action has that name. Ask which one they mean before deleting." };
+        const { error: deleteError } = await supabase.from("trackers").delete().eq("id", matches[0]!.id).eq("user_id", userId);
+        return deleteError ? { success: false, message: deleteError.message } : { success: true, message: `Deleted action: ${name}.` };
       },
     }),
     addDailyLog: tool({
@@ -300,7 +343,7 @@ export const Route = createFileRoute("/api/chat")({
           model: groq("openai/gpt-oss-20b"),
           system: [
             systemPrompt(typeof body.name === "string" ? body.name : "", personalContext),
-            "When the signed-in user explicitly asks you to add a task, reminder, tracker action, or daily log entry, use the matching Lamplit tool to save it. Do not say it was saved unless the tool returns success. Ask a short follow-up if a required detail such as a reminder date/time or tracker target is missing. Reminders are saved as dated tasks; device notifications depend on the user's existing settings.",
+            "When the signed-in user asks to create a task but has not supplied a task name, ask what the task should be called. Never use your own clarification question as the task title, and never invent a title. If the task name is provided, create it immediately; a due date is optional. For a new action tracker, collect both the action name and daily target number before creating it; if either is missing, ask only for the missing detail and do not create anything. A unit is optional. For delete requests, identify the exact task/action and ask 'Are you sure you wanna delete {name}?' first. Delete only after the user clearly confirms in their next message. Use the delete tool and do not claim success unless it confirms deletion. For reminders, ask for missing title or date/time; reminders are saved as dated tasks. Device notifications depend on the user's existing settings. Keep task/action operations brief and avoid unnecessary tool calls.",
             writeTools ? "You can create records in the authenticated user's Lamplit account using the available tools. Never create records without the user's request." : "This is a guest or unauthenticated chat. You cannot write to saved Lamplit data. Do not claim to have added or saved tasks, reminders, trackers, or logs.",
           ].join("\n\n"),
           messages: await convertToModelMessages(limitConversation(messages)),
