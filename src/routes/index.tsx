@@ -223,6 +223,15 @@ function DiaryApp() {
           const state = { enabled: row.reminders_enabled };
           setReminderState(state);
           setRemindersEnabled(state.enabled);
+          if (state.enabled && typeof Notification !== "undefined" && Notification.permission === "granted") {
+            void subscribeToPush(userId).catch((error) => {
+              console.error("Push subscription could not be enabled:", error);
+            });
+          } else if (!state.enabled) {
+            void unsubscribeFromPush(userId).catch((error) => {
+              console.error("Push subscription could not be removed:", error);
+            });
+          }
         },
       )
       .subscribe();
@@ -2067,12 +2076,22 @@ function SettingsView({
             each deadline.
           </p>
           {enabled ? (
-              <button
-                onClick={disableReminders}
-                className="lamplit-button lamplit-button:hover lamplit-button:active mt-3 rounded-full bg-white/60 px-4 py-2.5 font-sans text-[13px] font-medium text-ink ring-1 ring-ink/10"
-              >
-                Disable reminders
-              </button>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {permission !== "granted" && (
+                  <button
+                    onClick={enableReminders}
+                    className="lamplit-button lamplit-button:hover lamplit-button:active rounded-full bg-ink px-4 py-2.5 font-sans text-[13px] font-medium text-vellum"
+                  >
+                    Allow notifications
+                  </button>
+                )}
+                <button
+                  onClick={disableReminders}
+                  className="lamplit-button lamplit-button:hover lamplit-button:active rounded-full bg-white/60 px-4 py-2.5 font-sans text-[13px] font-medium text-ink ring-1 ring-ink/10"
+                >
+                  Disable reminders
+                </button>
+              </div>
             ) : permission === "denied" ? (
               <p className="mt-3 font-mono text-[10px] uppercase tracking-[0.16em] text-ink-soft">
                 Blocked in browser settings
