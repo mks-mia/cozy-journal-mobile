@@ -72,6 +72,7 @@ import {
   syncMindfulShown,
   exportData,
   clearAllData,
+  setActiveStorageUser,
   type DiaryPage,
   type LogEntry,
   type Task,
@@ -146,6 +147,8 @@ function DiaryApp() {
   const user = useAuth();
   const isGuest = useGuestMode();
   const userId = user?.id ?? "";
+  // Establish the account-specific storage namespace before any store reads.
+  setActiveStorageUser(userId, isGuest);
   const name = user ? (user.user_metadata?.["name"] ?? user.email ?? "") : getUserName();
   const [view, setView] = useState<View>("pages");
   const [viewRestored, setViewRestored] = useState(false);
@@ -185,6 +188,7 @@ function DiaryApp() {
   }, []);
   useEffect(() => {
     let cancelled = false;
+    setMindfulSynced(false);
 
     const loadMindfulNotification = async () => {
       if (userId) await syncMindfulNotified(userId);
@@ -238,13 +242,19 @@ function DiaryApp() {
   const [allTasks, setAllTasks] = useState<Task[]>(() => getTasks());
 
   useEffect(() => {
-    if (!userId) return;
+    setRemindersEnabled(getReminderState().enabled);
+    setAllTasks(getTasks());
+    setHydrated(false);
+  }, [userId, isGuest]);
 
+  useEffect(() => {
     let cancelled = false;
     let channel: ReturnType<typeof supabase.channel> | undefined;
 
+    setAllTasks(userId ? [] : getTasks());
+    if (!userId) return () => { cancelled = true; };
+
     const loadTasks = async () => {
-      if (!userId) return;
       const migrated = await migrateTasksToSupabase(userId);
 
       if (!migrated || cancelled) return;
@@ -693,6 +703,7 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
   useEffect(() => {
     let cancelled = false;
     let channel: ReturnType<typeof supabase.channel> | undefined;
+    setAllLogs(userId ? [] : getLogs());
 
     const loadLogs = async () => {
       const syncedLogs = userId ? await syncLogs(userId) : getLogs();
@@ -740,12 +751,14 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
 
 
   useEffect(() => {
-    if (!userId) return;
     let cancelled = false;
     let channel: ReturnType<typeof supabase.channel> | undefined;
+    setAllTrackers(userId ? [] : getTrackers());
+    setAllProgress(userId ? {} : getProgressMap());
+
+    if (!userId) return () => { cancelled = true; };
 
     const loadTrackers = async () => {
-      if (!userId) { setAllTrackers(getTrackers()); setAllProgress(getProgressMap()); return; }
       const migrated = await migrateTrackersToSupabase(userId);
 
       if (!migrated || cancelled) return;
