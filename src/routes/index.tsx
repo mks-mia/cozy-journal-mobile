@@ -65,6 +65,8 @@ import {
   migrateTasksToSupabase,
   getReminderState,
   setReminderState,
+  syncReminderState,
+  setReminderStateInSupabase,
   syncMindfulNotified,
   dueMindfulNotification,
   markMindfulNotifiedInSupabase,
@@ -151,6 +153,7 @@ function DiaryApp() {
   setActiveStorageUser(userId, isGuest);
   const name = user ? (user.user_metadata?.["name"] ?? user.email ?? "") : getUserName();
   const [view, setView] = useState<View>("pages");
+  const [friendMounted, setFriendMounted] = useState(false);
   const [viewRestored, setViewRestored] = useState(false);
   const [mindfulSynced, setMindfulSynced] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -188,6 +191,50 @@ function DiaryApp() {
   }, []);
   useEffect(() => {
     let cancelled = false;
+    let channel: ReturnType<typeof supabase.channel> | undefined;
+
+    if (!userId) {
+      setReminderState({ enabled: false });
+      setRemindersEnabled(false);
+      return () => { cancelled = true; };
+    }
+
+    const loadReminderSetting = async () => {
+      const state = await syncReminderState(userId);
+      if (cancelled) return;
+      setReminderState(state);
+      setRemindersEnabled(state.enabled);
+    };
+    void loadReminderSetting();
+
+    channel = supabase
+      .channel(`user-settings-${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "user_settings",
+          filter: `user_id=eq.${userId}`,
+        },
+        (payload) => {
+          const row = payload.new as { reminders_enabled?: boolean };
+          if (typeof row.reminders_enabled !== "boolean") return;
+          const state = { enabled: row.reminders_enabled };
+          setReminderState(state);
+          setRemindersEnabled(state.enabled);
+        },
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      if (channel) void supabase.removeChannel(channel);
+    };
+  }, [userId]);
+
+  useEffect(() => {
+    let cancelled = false;
     setMindfulSynced(false);
 
     const loadMindfulNotification = async () => {
@@ -214,6 +261,7 @@ function DiaryApp() {
       savedView === "settings"
     ) {
       setView(savedView);
+      if (savedView === "friend") setFriendMounted(true);
     }
 
     setViewRestored(true);
@@ -502,12 +550,13 @@ function DiaryApp() {
         ) : view === "tasks" ? (
           <TasksView userId={userId} now={now} buckets={buckets} onChanged={refresh} />
         ) : view === "friend" ? (
-          <FriendChat name={name} />
+          <div className="flex-1 min-h-0" />
         ) : view === "stats" ? (
           <StatsView />
         ) : view === "settings" ? (
           <SettingsView
           name={name}
+          remindersEnabled={remindersEnabled}
           onReminderChange={(enabled) => {
             setRemindersEnabled(enabled);
           }}
@@ -547,6 +596,12 @@ function DiaryApp() {
           />
         )}
 
+        {friendMounted && (
+          <div className={view === "friend" ? "relative flex min-h-0 flex-1 flex-col" : "hidden"}>
+            <FriendChat key={userId || "guest"} name={name} />
+          </div>
+        )}
+
         <BottomNav
           tab={tab}
           isScrolled={navScrolled}
@@ -555,7 +610,10 @@ function DiaryApp() {
           onDiary={() => go("pages")}
           onLog={() => go("log")}
           onTasks={() => go("tasks")}
-          onFriend={() => go("friend")}
+          onFriend={() => {
+            setFriendMounted(true);
+            go("friend");
+          }}
           onStats={() => go("stats")}
         />
         {guideOpen && (
@@ -1807,9 +1865,11 @@ function SettingsView({
   onLogout,
   onBack,
   onCleared,
+  remindersEnabled,
   onReminderChange,
 }: {
   name: string;
+  remindersEnabled: boolean;
   onRename: (value: string) => void;
   onLogout: () => void | Promise<void>;
   onBack: () => void;
@@ -1825,7 +1885,6 @@ function SettingsView({
       ? Notification.permission
       : "unsupported",
   );
-  const [enabled, setEnabled] = useState(() => getReminderState().enabled);
   const [darkMode, setDarkMode] = useState(
     () =>
       typeof window !== "undefined" &&
@@ -1856,19 +1915,25 @@ function SettingsView({
       }
     }
 
-    // Update local reminder state
-    setReminderState({ enabled: on });
-    setEnabled(on);
+    // Save the preference locally and to the signed-in account.
+    const state = { enabled: on };
+    setReminderState(state);
     onReminderChange(on);
+    if (user?.id) {
+      const saved = await setReminderStateInSupabase(user.id, state);
+      if (!saved) console.error("Could not save the reminder setting to the account.");
+    }
   };
 
   const disableReminders = async () => {
-    // Disable local reminders immediately
-    setReminderState({ enabled: false });
-    setEnabled(false);
+    // Disable reminders immediately and persist the account preference.
+    const state = { enabled: false };
+    setReminderState(state);
     onReminderChange(false);
 
     if (user?.id) {
+      const saved = await setReminderStateInSupabase(user.id, state);
+      if (!saved) console.error("Could not save the reminder setting to the account.");
       try {
         await unsubscribeFromPush(user.id);
         console.log("Lamplit push subscription removed.");
