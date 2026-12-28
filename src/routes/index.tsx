@@ -233,6 +233,7 @@ function DiaryApp() {
   };
   
   const [hydrated, setHydrated] = useState(false);
+  const [hydratedUserId, setHydratedUserId] = useState(userId);
   //const [name, setName] = useState("");
   const [now, setNow] = useState(() => Date.now());
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -244,6 +245,7 @@ function DiaryApp() {
   useEffect(() => {
     setRemindersEnabled(getReminderState().enabled);
     setAllTasks(getTasks());
+    setHydratedUserId("");
     setHydrated(false);
   }, [userId, isGuest]);
 
@@ -308,6 +310,7 @@ function DiaryApp() {
   
   useEffect(() => {
     if (!userId) {
+      setHydratedUserId(userId);
       setHydrated(true);
       return;
     }
@@ -330,6 +333,7 @@ function DiaryApp() {
 
       if (cancelled) return;
 
+      setHydratedUserId(userId);
       setHydrated(true);
 
       channel = supabase
@@ -451,7 +455,7 @@ function DiaryApp() {
     setGuideStep((step) => Math.max(0, step - 1));
   };
 
-  if (!hydrated) {
+  if (!hydrated || hydratedUserId !== userId) {
     return <div className="min-h-dvh bg-vellum" />;
   }
 
