@@ -208,7 +208,13 @@ function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, u
       }),
       execute: async ({ title, dueAt, noDeadlineConfirmed }) => {
         if (!title?.trim()) return { success: false, needsInformation: true, message: "Ask the user what they want the task to be called. Do not create a task yet." };
-        if (!dueAt && noDeadlineConfirmed !== true) return { success: false, needsInformation: true, message: "Ask the user for the task's due date and time, or whether they want it saved without a deadline. Do not create it yet." };
+        const latestUserText = [...messages].reverse().find((message) => message.role === "user");
+        const explicitlyNoDeadline = latestUserText
+          ? /\b(no deadline|without a deadline|no due date|no due time|don't need a deadline|do not need a deadline)\b/i.test(messageText(latestUserText))
+          : false;
+        if (!dueAt && !(noDeadlineConfirmed === true && explicitlyNoDeadline)) {
+          return { success: false, needsInformation: true, message: "Ask the user for the task's due date and time, or whether they want it saved without a deadline. Do not create it yet." };
+        }
         return createTaskRecord(title, dueAt ?? null);
       },
     }),
@@ -286,7 +292,7 @@ function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, u
         const confirmed = /^(yes|yeah|yep|sure|confirm|confirmed|do it|delete it|go ahead)(?:[.! ,].*)?$/.test(confirmation);
         const asked = priorAssistant ? messageText(priorAssistant).toLowerCase() : "";
         const allWereConfirmed = records.every((record) =>
-          asked.includes("sure") && asked.includes(record.name.toLowerCase()),
+          asked.includes("are you sure") && asked.includes(record.name.toLowerCase()),
         );
         if (!confirmed || !allWereConfirmed) {
           const names = records.map((record) => record.name).join(" and ");
