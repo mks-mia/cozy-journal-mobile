@@ -166,7 +166,7 @@ async function loadPersonalContext(accessToken: string, query: string): Promise<
   return context;
 }
 
-function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, userId: string) {
+function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, userId: string, messages: UIMessage[]) {
   const createTaskRecord = async (title: string, dueAt: string | null) => {
     const { data, error } = await supabase.from("tasks").insert({
       user_id: userId,
@@ -329,7 +329,7 @@ export const Route = createFileRoute("/api/chat")({
         if (typeof body.accessToken === "string" && body.accessToken.length > 0) {
           try {
             const authenticated = await getAuthenticatedSupabase(body.accessToken);
-            writeTools = createLamplitTools(authenticated.supabase, authenticated.userId);
+            writeTools = createLamplitTools(authenticated.supabase, authenticated.userId, messages);
             personalContext = await loadPersonalContext(body.accessToken, messages.map(messageText).join("\n").slice(-6000));
           } catch (error) {
             const message = error instanceof Error ? error.message : "Unable to load your Lamplit data.";
