@@ -94,6 +94,20 @@ function messageText(message: UIMessage): string {
     .join(" ");
 }
 
+function limitConversation(messages: UIMessage[]): UIMessage[] {
+  // Recent turns retain conversational continuity without resending the entire chat.
+  return messages.slice(-8).map((message) => {
+    let remainingText = 1800;
+    const parts = (message.parts ?? []).map((part) => {
+      if (part.type !== "text") return part;
+      const text = part.text.slice(0, remainingText);
+      remainingText = Math.max(0, remainingText - text.length);
+      return { ...part, text };
+    });
+    return { ...message, parts };
+  });
+}
+
 function relevantRows(rows: unknown[], query: string, limit: number): unknown[] {
   const terms = [...new Set(
     query.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [],
@@ -140,7 +154,7 @@ async function loadPersonalContext(accessToken: string, query: string): Promise<
   };
 
   // Keep a hard ceiling on serialized database context, independent of diary size.
-  const maxCharacters = 15000;
+  const maxCharacters = 10000;
   while (JSON.stringify(context).length > maxCharacters) {
     const largest = (Object.keys(context) as (keyof PersonalContext)[])
       .filter((key) => context[key].length > (key === "trackers" ? 3 : 1))
@@ -289,7 +303,7 @@ export const Route = createFileRoute("/api/chat")({
             "When the signed-in user explicitly asks you to add a task, reminder, tracker action, or daily log entry, use the matching Lamplit tool to save it. Do not say it was saved unless the tool returns success. Ask a short follow-up if a required detail such as a reminder date/time or tracker target is missing. Reminders are saved as dated tasks; device notifications depend on the user's existing settings.",
             writeTools ? "You can create records in the authenticated user's Lamplit account using the available tools. Never create records without the user's request." : "This is a guest or unauthenticated chat. You cannot write to saved Lamplit data. Do not claim to have added or saved tasks, reminders, trackers, or logs.",
           ].join("\n\n"),
-          messages: await convertToModelMessages(messages),
+          messages: await convertToModelMessages(limitConversation(messages)),
           tools: writeTools,
           stopWhen: writeTools ? stepCountIs(5) : undefined,
           abortSignal: request.signal,
