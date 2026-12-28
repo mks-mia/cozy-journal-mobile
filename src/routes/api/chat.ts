@@ -135,25 +135,41 @@ function relevantRows(rows: unknown[], query: string, limit: number): unknown[] 
 
 async function loadPersonalContext(accessToken: string, query: string): Promise<PersonalContext> {
   const { supabase, userId } = await getAuthenticatedSupabase(accessToken);
-  const [allDiaryPages, allDailyLogs, allTasks, allTrackers, allTrackerProgress] = await Promise.all([
-    loadAllUserRows(supabase, "diary_pages", userId, "updated_at", false),
-    loadAllUserRows(supabase, "daily_logs", userId, "created_at", false),
-    loadAllUserRows(supabase, "tasks", userId, "created_at", false),
-    loadAllUserRows(supabase, "trackers", userId, "created_at", true),
-    loadAllUserRows(supabase, "tracker_progress", userId, "date", false),
+  const normalized = query.toLowerCase();
+  const asksForDiary = /diary|journal|entry|entries|wrote|written|page|pages|personal history|past experience|remember when/.test(normalized);
+  const asksForLogs = /daily log|log entry|logged|logs|what happened|recorded/.test(normalized);
+  const asksForTasks = /task|remind|reminder|deadline|to.?do/.test(normalized);
+  const asksForTrackers = /action tracker|tracker|progress|statistics|stats|goal|daily action|how many|total completed/.test(normalized);
+  const broadHistory = /all my|everything|entire|full history|look through|search my history|past records/.test(normalized);
+
+  // Load only the data domains relevant to this turn. A broad history request
+  // still searches every domain, while task/action requests avoid loading diary pages.
+  const [diaryPages, dailyLogs, tasks, trackers, trackerProgress] = await Promise.all([
+    asksForDiary || broadHistory
+      ? loadAllUserRows(supabase, "diary_pages", userId, "updated_at", false)
+      : Promise.resolve([]),
+    asksForLogs || broadHistory
+      ? loadAllUserRows(supabase, "daily_logs", userId, "created_at", false)
+      : Promise.resolve([]),
+    asksForTasks || broadHistory
+      ? loadAllUserRows(supabase, "tasks", userId, "created_at", false)
+      : Promise.resolve([]),
+    asksForTrackers || broadHistory
+      ? loadAllUserRows(supabase, "trackers", userId, "created_at", true)
+      : Promise.resolve([]),
+    asksForTrackers || broadHistory
+      ? loadAllUserRows(supabase, "tracker_progress", userId, "date", false)
+      : Promise.resolve([]),
   ]);
 
-  // Retrieve the full database history, but send only the most relevant subset
-  // to Groq. This preserves access to older records without exceeding TPM limits.
   const context: PersonalContext = {
-    diaryPages: relevantRows(allDiaryPages, query, 4),
-    dailyLogs: relevantRows(allDailyLogs, query, 8),
-    tasks: relevantRows(allTasks, query, 18),
-    trackers: relevantRows(allTrackers, query, 15),
-    trackerProgress: relevantRows(allTrackerProgress, query, 35),
+    diaryPages: relevantRows(diaryPages, query, 4),
+    dailyLogs: relevantRows(dailyLogs, query, 8),
+    tasks: relevantRows(tasks, query, 18),
+    trackers: relevantRows(trackers, query, 15),
+    trackerProgress: relevantRows(trackerProgress, query, 35),
   };
 
-  // Keep a hard ceiling on serialized database context, independent of diary size.
   const maxCharacters = 10000;
   while (JSON.stringify(context).length > maxCharacters) {
     const largest = (Object.keys(context) as (keyof PersonalContext)[])
@@ -162,7 +178,6 @@ async function loadPersonalContext(accessToken: string, query: string): Promise<
     if (!largest) break;
     context[largest].pop();
   }
-
   return context;
 }
 
