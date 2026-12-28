@@ -19,7 +19,7 @@ function storageKey(key: string): string {
   if (typeof window === "undefined") return key;
   if (activeStorageUserId) return `${key}.user.${activeStorageUserId}`;
   if (activeStorageIsGuest) return `${key}.guest`;
-  return key;
+  return `${key}.anonymous`;
 }
 
 export type DiaryEntry = {
@@ -1085,8 +1085,8 @@ export async function migrateTasksToSupabase(
   userId: string,
 ): Promise<boolean> {
   // Legacy local task data has no reliable account owner. Never upload it
-  // automatically to the currently signed-in account.
-  await syncTasks(userId);
+  // automatically to the currently signed-in account. The caller performs
+  // the account-scoped Supabase sync immediately after this compatibility step.
   return true;
 }
 
@@ -1267,12 +1267,8 @@ export async function syncTrackerProgress(
 export async function migrateTrackersToSupabase(
   userId: string,
 ): Promise<boolean> {
-  // Legacy tracker caches are not account-attributed. Read only this user's
-  // Supabase rows; do not copy potentially foreign browser data into them.
-  await Promise.all([
-    syncTrackers(userId),
-    syncTrackerProgress(userId),
-  ]);
+  // Legacy tracker caches are not account-attributed. Never import them.
+  // The caller loads this user's tracker and progress rows immediately after.
   return true;
 }
 
