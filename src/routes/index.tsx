@@ -2610,33 +2610,54 @@ function GuidePopup({
   const steps = [
     {
       icon: "book-open",
-      title: "Your Diary",
+      title: "A page that's yours",
+      section: "01 · DIARY",
       description:
-        "A quiet space to write, reflect, and revisit your thoughts.",
+        "Give your thoughts a place to land. Use your diary for the things that deserve more than a quick checkmark: what happened today, what stayed on your mind, a small win, or something you are still figuring out.",
+      detail:
+        "Start a page whenever you want to write. Come back to your pages when you need to remember how a day felt, not just what you got done.",
+      tip: "A few honest lines are enough. Your diary does not need to sound polished or complete.",
     },
     {
       icon: "notebook-pen",
-      title: "Daily Log",
+      title: "The little things add up",
+      section: "02 · DAILY LOG",
       description:
-        "Record your daily activities and keep track of your day.",
+        "The Daily Log is for the small, repeatable actions that make up your routine. Add things like reading, walking, drinking water, or studying, then record your progress as you go.",
+      detail:
+        "Each action can have its own daily target and unit. You can move between dates to add or review progress for another day, and rename an action or adjust its target when your routine changes.",
+      tip: "Choose actions you can actually measure. The goal is to notice your patterns, not to make every day perfect.",
     },
     {
       icon: "list-checks",
-      title: "Your Tasks",
+      title: "Make room for what matters",
+      section: "03 · TASKS",
       description:
-        "Organize what needs to be done and keep track of deadlines.",
+        "Keep one-time responsibilities out of your head and in one place. Add a task with a due date and time, so you can see what is coming up instead of trying to remember every deadline.",
+      detail:
+        "Mark tasks complete when they are done, edit details when plans change, and use the task list to see what is overdue or approaching. If you do not need a deadline, you can save a task without one.",
+      tip: "Use Tasks for something you need to finish. Use Daily Log for something you want to keep doing.",
     },
     {
       icon: "message-circle-heart",
-      title: "Friend Chat",
+      title: "A friend in your corner",
+      section: "04 · FRIEND CHAT WITH LUMEN",
       description:
-        "Talk with Luca whenever you need a moment to reflect.",
+        "Lumen is here for the in-between moments: when you want to talk something through, untangle a thought, reflect on your day, or turn an intention into a practical next step.",
+      detail:
+        "You can ask Lumen about your saved Lamplit tasks and daily actions, and ask it to create or manage supported records and reminder preferences. For changes to saved information, Lumen should explain what it plans to do first and ask for confirmation when a change is destructive.",
+      tip:
+        "Lumen's record-management tools require a signed-in account. Guest mode can chat, but it cannot save or change your tasks, actions, or reminders.",
     },
     {
       icon: "chart-no-axes-column-increasing",
-      title: "Your Progress",
+      title: "Notice your own patterns",
+      section: "05 · STATS",
       description:
-        "Look back at your activity and see how consistently you're growing.",
+        "Stats turns the progress you record in Daily Log into a bigger picture. See how you are doing today and across the week, follow your recent daily counts, and check the lifetime total for each action.",
+      detail:
+        "Each action has its own progress view, including a 14-day bar chart, today and 7-day and 30-day averages, and a streak. The chart reflects the amounts you actually logged, not just the target you set.",
+      tip: "Use the numbers as information, not a score. A missed day is a pause in the pattern—not a reason to give up.",
     },
   ];
 
@@ -2644,7 +2665,7 @@ function GuidePopup({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/25 px-5 backdrop-blur-sm">
-      <div className="glass w-full max-w-sm rounded-[28px] p-6 shadow-xl">
+      <div className="glass max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-[28px] p-6 shadow-xl">
         <div className="mb-5 flex items-center justify-between">
           <span className="text-xs font-medium text-ink-soft">
             GETTING STARTED
@@ -2668,12 +2689,31 @@ function GuidePopup({
         </div>
 
         <div className="text-center">
-          <h2 className="font-serif text-2xl text-ink">
+          <p className="font-mono text-[10px] font-medium uppercase tracking-[0.2em] text-[#9275A8]">
+            {current.section}
+          </p>
+          <h2 className="mt-2 font-serif text-[26px] leading-tight text-ink">
             {current.title}
           </h2>
-          <p className="mt-2 text-sm leading-relaxed text-ink-soft">
+          <p className="mt-3 text-[13px] leading-[1.75] text-ink-soft">
             {current.description}
           </p>
+          <div className="mt-4 rounded-2xl bg-white/35 p-4 text-left ring-1 ring-white/60">
+            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-ink-soft">
+              How to use this space
+            </p>
+            <p className="mt-2 text-[13px] leading-[1.7] text-ink">
+              {current.detail}
+            </p>
+          </div>
+          <div className="mt-3 rounded-2xl bg-[#A58AB9]/10 p-3.5 text-left">
+            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#9275A8]">
+              A Lamplit tip
+            </p>
+            <p className="mt-1.5 text-[12px] leading-[1.65] text-ink-soft">
+              {current.tip}
+            </p>
+          </div>
         </div>
 
         <div className="mt-6 flex justify-center gap-2">
