@@ -559,7 +559,7 @@ function DiaryApp() {
         ) : view === "tasks" ? (
           <TasksView userId={userId} now={now} buckets={buckets} onChanged={refresh} />
         ) : view === "friend" ? (
-          <div className="flex-1 min-h-0" />
+          null
         ) : view === "stats" ? (
           <StatsView />
         ) : view === "settings" ? (
@@ -2820,7 +2820,9 @@ function StatsView() {
                       return (
                         <div key={d} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${shortDate(d)} — ${actual} / ${t.target} ${t.unit}`}>
                           
-                          <span className="font-mono text-[8px] leading-none tabular-nums text-ink-soft">{actual}</span>
+                          {actual > 0 && (
+                            <span className="font-mono text-[8px] leading-none tabular-nums text-ink-soft">{actual}</span>
+                          )}
                           <div className={`w-full rounded-sm transition-colors ${actual > 0 ? "bg-lamplight" : "bg-[#A58AB9]/25"}`} style={{ height: `${Math.max(3, p * 28)}px` }} />
                         </div>
                       );
