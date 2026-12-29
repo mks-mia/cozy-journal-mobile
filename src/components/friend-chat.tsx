@@ -69,7 +69,7 @@ function GuestFriendChat({ name }: { name: string }) {
     }
   };
 
-  return <section className="relative mt-4 flex min-h-0 flex-1 flex-col">
+  return <section className="relative mt-4 flex h-full min-h-0 flex-1 flex-col">
     <div className="flex items-center justify-between">
       <div><h2 className="font-serif text-[22px] leading-none text-ink">Lumen</h2><p className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-ink-soft">a friend to talk to</p></div>
       <div className="flex items-center gap-1.5">
@@ -145,7 +145,7 @@ function GuestChatWindow({ sessionId, name, onFirstMessage }: { sessionId: strin
   };
 
   return <>
-    <div ref={boxRef} className="glass mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain touch-pan-y rounded-3xl p-4 ring-1 ring-white/70 [ -webkit-overflow-scrolling:touch ]">
+    <div ref={boxRef} className="glass mt-3 min-h-[180px] min-w-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain touch-pan-y rounded-3xl p-4 ring-1 ring-white/70 [ -webkit-overflow-scrolling:touch ]">
       {historyLoading && <p className="mt-6 text-center text-[13px] text-ink-soft">Loading conversation…</p>}
       {!historyLoading && !messages.length && <p className="mt-6 text-center font-serif text-[17px] leading-relaxed text-ink-soft">Hey{name ? " " + name : ""} — how&apos;s your day going?</p>}
       {messages.map((message: UIMessage) => <Bubble key={message.id} role={message.role} text={textOf(message)} timestamp={messageTimes[message.id]} />)}
@@ -432,7 +432,7 @@ function RegisteredFriendChat({ name }: { name: string }) {
   };
 
   return (
-    <section className="relative mt-4 flex min-h-0 flex-1 flex-col">
+    <section className="relative mt-4 flex h-full min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between">
         <div>
           <h2 className="font-serif text-[22px] leading-none text-ink">
@@ -859,7 +859,7 @@ function ChatWindow({
 
           setShowScrollButton(distanceFromBottom > 100);
         }}
-        className="glass mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain touch-pan-y rounded-3xl p-4 ring-1 ring-white/70 [ -webkit-overflow-scrolling:touch ]"
+        className="glass mt-3 min-h-[180px] min-w-0 flex-1 space-y-3 overflow-y-auto overscroll-y-contain touch-pan-y rounded-3xl p-4 ring-1 ring-white/70 [ -webkit-overflow-scrolling:touch ]"
       >
         {historyLoading && (
           <p className="mt-6 text-center text-[13px] text-ink-soft">
