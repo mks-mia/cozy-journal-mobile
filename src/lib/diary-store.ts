@@ -2,11 +2,24 @@ import { createClient } from "./supabase";
 
 const supabase = createClient();
 
+let activeStorageUserId: string | null = null;
+let activeStorageIsGuest = false;
+
+/** Set the account namespace before any local store reads or writes occur. */
+export function setActiveStorageUser(userId: string, isGuest: boolean) {
+  activeStorageUserId = userId || null;
+  activeStorageIsGuest = !userId && isGuest;
+}
+
+function isActiveStorageUser(userId: string): boolean {
+  return activeStorageUserId === userId;
+}
+
 function storageKey(key: string): string {
   if (typeof window === "undefined") return key;
-  try {
-    return window.localStorage.getItem("lamplit.guestMode") === "true" ? `${key}.guest` : key;
-  } catch { return key; }
+  if (activeStorageUserId) return `${key}.user.${activeStorageUserId}`;
+  if (activeStorageIsGuest) return `${key}.guest`;
+  return `${key}.anonymous`;
 }
 
 export type DiaryEntry = {
@@ -28,7 +41,6 @@ export type LogEntry = {
 const STORAGE_KEY = "lamplit.diary.entries.v1";
 const NAME_KEY = "lamplit.diary.userName.v1";
 const LOG_KEY = "lamplit.diary.logs.v1";
-const LOG_MIGRATION_KEY = "lamplit.diary.logsMigrated.v1";
 
 export function getUserName(): string {
   if (typeof window === "undefined") return "";
@@ -161,7 +173,7 @@ function rowToLog(row: DailyLogRow): LogEntry {
   };
 }
 
-// Load logs from Supabase and migrate existing local logs if needed.
+// Load only the signed-in user's logs from Supabase.
 export async function syncLogs(userId: string): Promise<LogEntry[]> {
   const { data: remoteLogs, error } = await supabase
     .from("daily_logs")
@@ -171,68 +183,12 @@ export async function syncLogs(userId: string): Promise<LogEntry[]> {
 
   if (error) {
     console.error("Failed to load daily logs:", error);
-    return getLogs();
+    return isActiveStorageUser(userId) ? getLogs() : [];
   }
 
-  const localLogs = loadLogs();
-  const migrationKey = `${LOG_MIGRATION_KEY}.${userId}`;
-
-  let alreadyMigrated = false;
-
-  try {
-    alreadyMigrated =
-      window.localStorage.getItem(storageKey(migrationKey)) === "1";
-  } catch {
-    // ignore
-  }
-
-  // First-time migration of existing local logs.
-  if (
-    remoteLogs.length === 0 &&
-    localLogs.length > 0 &&
-    !alreadyMigrated
-  ) {
-    const rows = localLogs.map((log) => ({
-      user_id: userId,
-      date: log.date,
-      time: log.time,
-      content: log.content,
-      created_at: new Date(log.createdAt).toISOString(),
-    }));
-
-    const { data: uploaded, error: uploadError } = await supabase
-      .from("daily_logs")
-      .insert(rows)
-      .select("*");
-
-    if (uploadError) {
-      console.error("Failed to migrate daily logs:", uploadError);
-      return getLogs();
-    }
-
-    const migratedLogs = (uploaded as DailyLogRow[]).map(rowToLog);
-    saveLogs(migratedLogs);
-
-    try {
-      window.localStorage.setItem(storageKey(migrationKey), "1");
-    } catch {
-      // ignore
-    }
-
-    return getLogs();
-  }
-
-  // Supabase is the source of truth after migration.
   const logs = (remoteLogs as DailyLogRow[]).map(rowToLog);
-  saveLogs(logs);
-
-  try {
-    window.localStorage.setItem(storageKey(migrationKey), "1");
-  } catch {
-    // ignore
-  }
-
-  return getLogs();
+  if (isActiveStorageUser(userId)) saveLogs(logs);
+  return logs;
 }
 
 // Create a new log in Supabase.
@@ -259,7 +215,7 @@ export async function addLogToSupabase(
   }
 
   const entry = rowToLog(data as DailyLogRow);
-  saveLogs([entry, ...loadLogs()]);
+  if (isActiveStorageUser(userId)) saveLogs([entry, ...loadLogs()]);
 
   return entry;
 }
@@ -280,7 +236,7 @@ export async function deleteLogFromSupabase(
     return false;
   }
 
-  saveLogs(loadLogs().filter((log) => log.id !== id));
+  if (isActiveStorageUser(userId)) saveLogs(loadLogs().filter((log) => log.id !== id));
 
   return true;
 }
@@ -362,7 +318,6 @@ function rowToTask(row: TaskRow): Task {
 
 const TASK_KEY = "lamplit.diary.tasks.v1";
 const REMINDER_KEY = "lamplit.diary.reminders.v1";
-const TASK_MIGRATION_KEY = "lamplit.diary.tasksMigrated.v1";
 
 function loadTasks(): Task[] {
   if (typeof window === "undefined") return [];
@@ -471,36 +426,11 @@ export async function syncReminderState(
 
   if (error) {
     console.error("Failed to load reminder settings:", error);
-    return getReminderState();
+    return isActiveStorageUser(userId) ? getReminderState() : { enabled: false };
   }
 
-  if (!data) {
-    const localState = getReminderState();
-
-    const { error: insertError } = await supabase
-      .from("user_settings")
-      .upsert(
-        {
-          user_id: userId,
-          reminders_enabled: localState.enabled,
-        },
-        { onConflict: "user_id" },
-      );
-
-    if (insertError) {
-      console.error("Failed to create reminder settings:", insertError);
-      return localState;
-    }
-
-    return localState;
-  }
-
-  const state = {
-    enabled: data.reminders_enabled,
-  };
-
-  setReminderState(state);
-
+  const state = { enabled: Boolean(data?.reminders_enabled) };
+  if (isActiveStorageUser(userId)) setReminderState(state);
   return state;
 }
 
@@ -523,7 +453,7 @@ export async function setReminderStateInSupabase(
     return false;
   }
 
-  setReminderState(state);
+  if (isActiveStorageUser(userId)) setReminderState(state);
 
   return true;
 }
@@ -622,7 +552,7 @@ export async function markMindfulNotifiedInSupabase(
     return false;
   }
 
-  markMindfulNotified(now);
+  if (isActiveStorageUser(userId)) markMindfulNotified(now);
 
   return true;
 }
@@ -641,17 +571,9 @@ export async function syncMindfulNotified(
     return;
   }
 
-  if (!data) return;
-
-  const remoteTimestamp = data.mindful_last_notified;
-
-  if (remoteTimestamp) {
-    const timestamp = new Date(remoteTimestamp).getTime();
-
-    if (Number.isFinite(timestamp)) {
-      markMindfulNotified(timestamp);
-    }
-  }
+  if (!data?.mindful_last_notified || !isActiveStorageUser(userId)) return;
+  const timestamp = new Date(data.mindful_last_notified).getTime();
+  if (Number.isFinite(timestamp)) markMindfulNotified(timestamp);
 }
 
 export async function markMindfulShownInSupabase(
@@ -673,7 +595,7 @@ export async function markMindfulShownInSupabase(
     return false;
   }
 
-  markMindfulShown(now);
+  if (isActiveStorageUser(userId)) markMindfulShown(now);
   return true;
 }
 
@@ -690,27 +612,13 @@ export async function syncMindfulShown(userId: string): Promise<void> {
     return;
   }
 
+  if (!isActiveStorageUser(userId)) return;
   if (data?.mindful_last_shown) {
     const timestamp = new Date(data.mindful_last_shown).getTime();
-
-    if (Number.isFinite(timestamp)) {
-      markMindfulShown(timestamp);
-    }
-
-    return;
-  }
-
-  // Migrate the existing local timestamp to Supabase.
-  if (typeof window !== "undefined") {
-    const localTimestamp = Number(
-      window.localStorage.getItem(storageKey("lamplit.diary.mindful.v1")) ?? 0,
-    );
-
-    if (localTimestamp > 0 && Number.isFinite(localTimestamp)) {
-      await markMindfulShownInSupabase(userId, localTimestamp);
-    }
+    if (Number.isFinite(timestamp)) markMindfulShown(timestamp);
   }
 }
+
 
 
 /* ---------------------------------- data ---------------------------------- */
@@ -769,7 +677,6 @@ export type DiaryPage = {
 
 const PAGE_KEY = "lamplit.diary.pages.v1";
 const PAGE_MIGRATION_KEY = "lamplit.diary.pagesMigrated.v1";
-const PAGE_CLOUD_MIGRATION_KEY = "lamplit.diary.pagesCloudMigrated.v1";
 
 function loadPages(): DiaryPage[] {
   if (typeof window === "undefined") return [];
@@ -934,50 +841,10 @@ export async function syncPages(userId: string): Promise<void> {
     return;
   }
 
-  const localPages = loadPages();
-  const migrationKey = `${PAGE_CLOUD_MIGRATION_KEY}.${userId}`;
-
-  const alreadyMigrated =
-    typeof window !== "undefined" &&
-    window.localStorage.getItem(storageKey(migrationKey)) === "1";
-
-  // First-time cloud migration only.
-  if (!alreadyMigrated && remotePages.length === 0 && localPages.length > 0) {
-    const migratedPages = localPages.map((page) => ({
-      ...page,
-      id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(page.id)
-        ? page.id
-        : crypto.randomUUID(),
-    }));
-
-    savePages(migratedPages);
-
-    const { data: uploaded, error: uploadError } = await supabase
-      .from("diary_pages")
-      .upsert(migratedPages.map((page) => pageToRow(page, userId)))
-      .select();
-
-    if (uploadError) {
-      console.error("Failed to migrate diary pages:", uploadError);
-      return;
-    }
-
-    if (uploaded) {
-      savePages(uploaded.map(rowToPage));
-    }
-
-    window.localStorage.setItem(storageKey(migrationKey), "1");
-    return;
-  }
-
-  // Use Supabase as the source of truth after migration.
-  savePages(remotePages.map(rowToPage));
-
-  if (typeof window !== "undefined" && !alreadyMigrated) {
-    window.localStorage.setItem(storageKey(migrationKey), "1");
-  }
+  // Legacy browser caches have no reliable account owner. Supabase is authoritative.
+  if (!isActiveStorageUser(userId)) return;
+  savePages((remotePages ?? []).map(rowToPage));
 }
-
 
 export async function syncPage(
   userId: string,
@@ -1049,8 +916,6 @@ function rowToTracker(row: TrackerRow): Tracker {
 
 const TRACKER_KEY = "lamplit.diary.trackers.v1";
 const PROGRESS_KEY = "lamplit.diary.trackerProgress.v1";
-const TRACKER_MIGRATION_KEY = "lamplit.diary.trackersMigrated.v1";
-const PROGRESS_MIGRATION_KEY = "lamplit.diary.progressMigrated.v1";
 
 function readJSON<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
@@ -1086,13 +951,11 @@ export async function syncTrackers(userId: string): Promise<Tracker[]> {
 
   if (error) {
     console.error("Failed to load trackers:", error);
-    return getTrackers();
+    return isActiveStorageUser(userId) ? getTrackers() : [];
   }
 
   const trackers = (data as TrackerRow[]).map(rowToTracker);
-
-  writeJSON(TRACKER_KEY, trackers);
-
+  if (isActiveStorageUser(userId)) writeJSON(TRACKER_KEY, trackers);
   return trackers;
 }
 
@@ -1105,13 +968,11 @@ export async function syncTasks(userId: string): Promise<Task[]> {
 
   if (error) {
     console.error("Failed to load tasks:", error);
-    return getTasks();
+    return isActiveStorageUser(userId) ? getTasks() : [];
   }
 
   const tasks = (data as TaskRow[]).map(rowToTask);
-
-  saveTasks(tasks);
-
+  if (isActiveStorageUser(userId)) saveTasks(tasks);
   return tasks;
 }
 
@@ -1140,7 +1001,7 @@ export async function addTaskToSupabase(
 
   const task = rowToTask(data as TaskRow);
 
-  saveTasks([...getTasks(), task]);
+  if (isActiveStorageUser(userId)) saveTasks([...getTasks(), task]);
 
   return task;
 }
@@ -1185,11 +1046,12 @@ export async function updateTaskInSupabase(
     return false;
   }
 
-  const tasks = getTasks().map((task) =>
-    task.id === id ? { ...task, ...patch } : task,
-  );
-
-  saveTasks(tasks);
+  if (isActiveStorageUser(userId)) {
+    const tasks = getTasks().map((task) =>
+      task.id === id ? { ...task, ...patch } : task,
+    );
+    saveTasks(tasks);
+  }
 
   return true;
 }
@@ -1209,7 +1071,7 @@ export async function deleteTaskFromSupabase(
     return false;
   }
 
-  saveTasks(getTasks().filter((task) => task.id !== id));
+  if (isActiveStorageUser(userId)) saveTasks(getTasks().filter((task) => task.id !== id));
 
   return true;
 }
@@ -1217,49 +1079,9 @@ export async function deleteTaskFromSupabase(
 export async function migrateTasksToSupabase(
   userId: string,
 ): Promise<boolean> {
-  const migrationKey = `${TASK_MIGRATION_KEY}.${userId}`;
-
-  if (typeof window === "undefined") return false;
-
-  const alreadyMigrated =
-    window.localStorage.getItem(storageKey(migrationKey)) === "true";
-
-  if (alreadyMigrated) {
-    await syncTasks(userId);
-    return true;
-  }
-
-  const localTasks = getTasks();
-
-  if (localTasks.length > 0) {
-    const rows = localTasks.map((task) => ({
-      user_id: userId,
-      title: task.title,
-      due_at: task.dueAt
-        ? new Date(task.dueAt).toISOString()
-        : null,
-      completed: task.completed,
-      completed_at: task.completedAt
-        ? new Date(task.completedAt).toISOString()
-        : null,
-      created_at: new Date(task.createdAt).toISOString(),
-      notified: task.notified ?? [],
-    }));
-
-    const { error } = await supabase
-      .from("tasks")
-      .insert(rows);
-
-    if (error) {
-      console.error("Failed to migrate tasks:", error);
-      return false;
-    }
-  }
-
-  window.localStorage.setItem(storageKey(migrationKey), "true");
-
-  await syncTasks(userId);
-
+  // Legacy local task data has no reliable account owner. Never upload it
+  // automatically to the currently signed-in account. The caller performs
+  // the account-scoped Supabase sync immediately after this compatibility step.
   return true;
 }
 
@@ -1301,7 +1123,7 @@ export async function addTrackerToSupabase(
 
   const tracker = rowToTracker(data as TrackerRow);
 
-  writeJSON(TRACKER_KEY, [...getTrackers(), tracker]);
+  if (isActiveStorageUser(userId)) writeJSON(TRACKER_KEY, [...getTrackers(), tracker]);
 
   return tracker;
 }
@@ -1324,7 +1146,7 @@ export async function updateTrackerNameInSupabase(userId: string, id: string, na
     console.error("Failed to rename tracker:", error);
     return false;
   }
-  updateTrackerName(id, nextName);
+  if (isActiveStorageUser(userId)) updateTrackerName(id, nextName);
   return true;
 }
 
@@ -1349,7 +1171,7 @@ export async function updateTrackerDetailsInSupabase(
     console.error("Failed to update tracker details:", error);
     return false;
   }
-  updateTrackerDetails(id, updates.name, updates.target, updates.unit);
+  if (isActiveStorageUser(userId)) updateTrackerDetails(id, updates.name, updates.target, updates.unit);
   return true;
 }
 
@@ -1379,6 +1201,8 @@ export async function deleteTrackerFromSupabase(
     console.error("Failed to delete tracker:", error);
     return false;
   }
+
+  if (!isActiveStorageUser(userId)) return true;
 
   writeJSON(
     TRACKER_KEY,
@@ -1421,130 +1245,27 @@ export async function syncTrackerProgress(
 
   if (error) {
     console.error("Failed to load tracker progress:", error);
-    return getProgressMap();
+    return isActiveStorageUser(userId) ? getProgressMap() : {};
   }
 
   const progress: ProgressMap = {};
-
   for (const row of data as TrackerProgressRow[]) {
-  const day = progress[row.date] ?? {};
-  day[row.tracker_id] = Number(row.value);
-  progress[row.date] = day;
-}
+    const day = progress[row.date] ?? {};
+    day[row.tracker_id] = Number(row.value);
+    progress[row.date] = day;
+  }
 
-  writeJSON(PROGRESS_KEY, progress);
-
+  if (isActiveStorageUser(userId)) writeJSON(PROGRESS_KEY, progress);
   return progress;
 }
-
 
 export async function migrateTrackersToSupabase(
   userId: string,
 ): Promise<boolean> {
-  const trackerMigrationKey = `${TRACKER_MIGRATION_KEY}.${userId}`;
-  const progressMigrationKey = `${PROGRESS_MIGRATION_KEY}.${userId}`;
-
-  const alreadyMigrated =
-    window.localStorage.getItem(trackerMigrationKey) === "1" &&
-    window.localStorage.getItem(progressMigrationKey) === "1";
-
-  if (alreadyMigrated) return true;
-
-  const localTrackers = getTrackers();
-  const localProgress = getProgressMap();
-
-  const { data: remoteTrackers, error: trackerError } = await supabase
-    .from("trackers")
-    .select("*")
-    .eq("user_id", userId);
-
-  if (trackerError) {
-    console.error("Failed to check existing trackers:", trackerError);
-    return false;
-  }
-
-  const idMap = new Map<string, string>();
-  const existingRemoteTrackers = remoteTrackers ?? [];
-
-  // Match existing local trackers to remote trackers by name and unit.
-  for (const local of localTrackers) {
-    const existing = existingRemoteTrackers.find(
-      (remote) => remote.name === local.name && remote.unit === local.unit,
-    );
-
-    if (existing) {
-      idMap.set(local.id, existing.id);
-    }
-  }
-
-  // Create trackers that do not already exist remotely.
-  const missingTrackers = localTrackers.filter(
-    (local) => !idMap.has(local.id),
-  );
-
-  for (const tracker of missingTrackers) {
-    const { data: inserted, error: insertError } = await supabase
-      .from("trackers")
-      .insert({
-        user_id: userId,
-        name: tracker.name,
-        unit: tracker.unit,
-        target: tracker.target,
-        created_at: new Date(tracker.createdAt).toISOString(),
-      })
-      .select("*")
-      .single();
-
-    if (insertError || !inserted) {
-      console.error("Failed to migrate tracker:", insertError);
-      return false;
-    }
-
-    idMap.set(tracker.id, inserted.id);
-  }
-
-  // Prepare progress records after all tracker IDs have been mapped.
-  const progressRows: {
-    user_id: string;
-    tracker_id: string;
-    date: string;
-    value: number;
-  }[] = [];
-
-  for (const [date, day] of Object.entries(localProgress)) {
-    for (const [oldTrackerId, value] of Object.entries(day)) {
-      const newTrackerId = idMap.get(oldTrackerId);
-
-      if (!newTrackerId) continue;
-
-      progressRows.push({
-        user_id: userId,
-        tracker_id: newTrackerId,
-        date,
-        value,
-      });
-    }
-  }
-
-  if (progressRows.length > 0) {
-    const { error: progressError } = await supabase
-      .from("tracker_progress")
-      .upsert(progressRows, {
-        onConflict: "user_id,tracker_id,date",
-      });
-
-    if (progressError) {
-      console.error("Failed to migrate tracker progress:", progressError);
-      return false;
-    }
-  }
-
-  window.localStorage.setItem(trackerMigrationKey, "1");
-  window.localStorage.setItem(progressMigrationKey, "1");
-
+  // Legacy tracker caches are not account-attributed. Never import them.
+  // The caller loads this user's tracker and progress rows immediately after.
   return true;
 }
-
 
 export function getProgressFor(date: string): Record<string, number> {
   return getProgressMap()[date] ?? {};
@@ -1601,7 +1322,7 @@ export async function setProgressInSupabase(
     }
   }
 
-  setProgress(date, trackerId, next);
+  if (isActiveStorageUser(userId)) setProgress(date, trackerId, next);
   return true;
 }
 

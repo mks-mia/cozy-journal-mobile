@@ -1,7 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { createGroq } from "@ai-sdk/groq";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
-import { convertToModelMessages, streamText, type UIMessage } from "ai";
+import { convertToModelMessages, stepCountIs, streamText, tool, type UIMessage } from "ai";
+import { z } from "zod";
 
 type ChatRequestBody = {
   messages?: unknown;
@@ -73,34 +74,392 @@ async function loadAllUserRows(
   return rows;
 }
 
-async function loadPersonalContext(accessToken: string): Promise<PersonalContext> {
+async function getAuthenticatedSupabase(accessToken: string) {
   const supabaseUrl = import.meta.env["VITE_PUBLIC_SUPABASE_URL"];
   const supabaseKey = import.meta.env["VITE_PUBLIC_SUPABASE_PUBLISHABLE_KEY"];
-
-  if (!supabaseUrl || !supabaseKey) {
-    throw new Error("Supabase is not configured on the server.");
-  }
-
+  if (!supabaseUrl || !supabaseKey) throw new Error("Supabase is not configured on the server.");
   const supabase = createSupabaseClient(supabaseUrl, supabaseKey, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { headers: { Authorization: `Bearer ${accessToken}` } },
   });
+  const { data, error } = await supabase.auth.getUser(accessToken);
+  if (error || !data.user) throw new Error("Your session could not be verified. Please sign in again.");
+  return { supabase, userId: data.user.id };
+}
 
-  const { data: authData, error: authError } = await supabase.auth.getUser(accessToken);
-  if (authError || !authData.user) {
-    throw new Error("Your session could not be verified. Please sign in again.");
-  }
+function messageText(message: UIMessage): string {
+  return (message.parts ?? [])
+    .filter((part) => part.type === "text")
+    .map((part) => part.text)
+    .join(" ");
+}
 
-  const userId = authData.user.id;
+function limitConversation(messages: UIMessage[]): UIMessage[] {
+  // Recent turns retain conversational continuity without resending the entire chat.
+  return messages.slice(-8).map((message) => {
+    let remainingText = 1800;
+    const parts = (message.parts ?? []).map((part) => {
+      if (part.type !== "text") return part;
+      const text = part.text.slice(0, remainingText);
+      remainingText = Math.max(0, remainingText - text.length);
+      return { ...part, text };
+    });
+    return { ...message, parts };
+  });
+}
+
+function relevantRows(rows: unknown[], query: string, limit: number): unknown[] {
+  const terms = [...new Set(
+    query.toLowerCase().match(/[a-z0-9]{3,}/g) ?? [],
+  )].filter((term) => !["the", "and", "for", "with", "that", "this", "from", "have", "what", "when", "how", "can", "you", "your", "about"].includes(term));
+
+  const ranked = rows.map((row, index) => {
+    const serialized = JSON.stringify(row);
+    const normalized = serialized.toLowerCase();
+    const score = terms.reduce((total, term) => total + (normalized.includes(term) ? 1 : 0), 0);
+    return { row, index, score };
+  });
+
+  ranked.sort((a, b) => b.score - a.score || a.index - b.index);
+  return ranked.slice(0, limit).map(({ row }) => {
+    if (!row || typeof row !== "object" || Array.isArray(row)) return row;
+    const compact = { ...(row as Record<string, unknown>) };
+    for (const [key, value] of Object.entries(compact)) {
+      if (typeof value === "string" && value.length > 1800) {
+        compact[key] = value.slice(0, 1800) + "… [entry shortened; full record remains in Supabase]";
+      }
+    }
+    return compact;
+  });
+}
+
+async function loadPersonalContext(
+  supabase: ReturnType<typeof createSupabaseClient>,
+  userId: string,
+  query: string,
+): Promise<PersonalContext> {
+  const normalized = query.toLowerCase();
+  const asksForDiary = /diary|journal|entry|entries|wrote|written|page|pages|personal history|past experience|remember when/.test(normalized);
+  const asksForLogs = /daily log|log entry|logged|logs|what happened|recorded/.test(normalized);
+  const asksForTasks = /task|remind|reminder|deadline|to.?do/.test(normalized);
+  const asksForTrackers = /action tracker|tracker|progress|statistics|stats|goal|daily action|how many|total completed/.test(normalized);
+  const broadHistory = /all my|everything|entire|full history|look through|search my history|past records/.test(normalized);
+
+  // Load only the data domains relevant to this turn. A broad history request
+  // still searches every domain, while task/action requests avoid loading diary pages.
   const [diaryPages, dailyLogs, tasks, trackers, trackerProgress] = await Promise.all([
-    loadAllUserRows(supabase, "diary_pages", userId, "updated_at", false),
-    loadAllUserRows(supabase, "daily_logs", userId, "created_at", false),
-    loadAllUserRows(supabase, "tasks", userId, "created_at", false),
-    loadAllUserRows(supabase, "trackers", userId, "created_at", true),
-    loadAllUserRows(supabase, "tracker_progress", userId, "date", false),
+    asksForDiary || broadHistory
+      ? loadAllUserRows(supabase, "diary_pages", userId, "updated_at", false)
+      : Promise.resolve([]),
+    asksForLogs || broadHistory
+      ? loadAllUserRows(supabase, "daily_logs", userId, "created_at", false)
+      : Promise.resolve([]),
+    asksForTasks || broadHistory
+      ? loadAllUserRows(supabase, "tasks", userId, "created_at", false)
+      : Promise.resolve([]),
+    asksForTrackers || broadHistory
+      ? loadAllUserRows(supabase, "trackers", userId, "created_at", true)
+      : Promise.resolve([]),
+    asksForTrackers || broadHistory
+      ? loadAllUserRows(supabase, "tracker_progress", userId, "date", false)
+      : Promise.resolve([]),
   ]);
 
-  return { diaryPages, dailyLogs, tasks, trackers, trackerProgress };
+  const context: PersonalContext = {
+    diaryPages: relevantRows(diaryPages, query, 4),
+    dailyLogs: relevantRows(dailyLogs, query, 8),
+    tasks: relevantRows(tasks, query, 18),
+    trackers: relevantRows(trackers, query, 15),
+    trackerProgress: relevantRows(trackerProgress, query, 35),
+  };
+
+  const maxCharacters = 10000;
+  while (JSON.stringify(context).length > maxCharacters) {
+    const largest = (Object.keys(context) as (keyof PersonalContext)[])
+      .filter((key) => context[key].length > (key === "trackers" ? 3 : 1))
+      .sort((a, b) => JSON.stringify(context[b]).length - JSON.stringify(context[a]).length)[0];
+    if (!largest) break;
+    context[largest].pop();
+  }
+  return context;
+}
+
+function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, userId: string, messages: UIMessage[]) {
+  const createTaskRecord = async (title: string, dueAt: string | null) => {
+    const { data, error } = await supabase.from("tasks").insert({
+      user_id: userId,
+      title: title.trim(),
+      due_at: dueAt,
+      completed: false,
+      completed_at: null,
+      notified: [],
+    }).select("*").single();
+    if (error) return { success: false, message: error.message };
+    return { success: true, task: data, message: "Task saved to the user's Lamplit task list." };
+  };
+
+  return {
+    createTask: tool({
+      description: "Create and save a task in the signed-in user's Lamplit task list. A task needs a title and a due date/time. If the user has not supplied a due date and time, ask for them before creating the task. If the user explicitly says the task has no deadline, set noDeadlineConfirmed to true and dueAt to null. Tasks do not have goals, counts, targets, or units.",
+      inputSchema: z.object({
+        title: z.string().trim().max(180).nullable(),
+        dueAt: z.string().datetime().nullable().optional(),
+        noDeadlineConfirmed: z.boolean().optional(),
+      }),
+      execute: async ({ title, dueAt, noDeadlineConfirmed }) => {
+        if (!title?.trim()) return { success: false, needsInformation: true, message: "Ask the user what they want the task to be called. Do not create a task yet." };
+        const latestUserText = [...messages].reverse().find((message) => message.role === "user");
+        const explicitlyNoDeadline = latestUserText
+          ? /\b(no deadline|without a deadline|no due date|no due time|don't need a deadline|do not need a deadline)\b/i.test(messageText(latestUserText))
+          : false;
+        if (!dueAt && !(noDeadlineConfirmed === true && explicitlyNoDeadline)) {
+          return { success: false, needsInformation: true, message: "Ask the user for the task's due date and time, or whether they want it saved without a deadline. Do not create it yet." };
+        }
+        return createTaskRecord(title, dueAt ?? null);
+      },
+    }),
+    createReminder: tool({
+      description: "Create a dated reminder in Lamplit. Reminders are saved as tasks with a due date/time, so they appear in Tasks and use the existing deadline reminder system. Only create one when the user clearly asks to be reminded. Device notifications still depend on the user's permission and reminder settings.",
+      inputSchema: z.object({
+        title: z.string().trim().min(1).max(180),
+        remindAt: z.string().datetime(),
+      }),
+      execute: async ({ title, remindAt }) => {
+        const result = await createTaskRecord(title, remindAt);
+        if (!result.success) return result;
+        const { data: settings } = await supabase.from("user_settings").select("reminders_enabled").eq("user_id", userId).maybeSingle();
+        return {
+          ...result,
+          reminderEnabled: Boolean(settings?.reminders_enabled),
+          message: settings?.reminders_enabled
+            ? "Reminder saved as a dated task. The user's existing reminder setting is enabled."
+            : "Reminder saved as a dated task. The user must enable device reminders in Lamplit Settings to receive notifications.",
+        };
+      },
+    }),
+    createTrackerAction: tool({
+      description: "Create a new daily action tracker in Lamplit, such as reading, exercise, water, or study. Use only when the user asks to add a tracker or daily action. Ask for a daily target if they have not provided one.",
+      inputSchema: z.object({
+        name: z.string().trim().max(100).nullable(),
+        target: z.number().int().min(1).max(100000).nullable(),
+        unit: z.string().max(40).nullable().optional(),
+        initialValue: z.number().int().min(0).max(100000).nullable().optional(),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      }),
+      execute: async ({ name, target, unit, initialValue, date }) => {
+        if (!name?.trim() || target == null) {
+          const missing = [!name?.trim() ? "the action name" : "", target == null ? "the daily target number" : ""].filter(Boolean).join(" and ");
+          return { success: false, needsInformation: true, message: `Ask the user for ${missing} before creating the action. Never invent missing values.` };
+        }
+        const safeUnit = unit ?? "";
+        const safeInitialValue = initialValue ?? 0;
+        const { data: tracker, error } = await supabase.from("trackers").insert({
+          user_id: userId,
+          name: name.trim(),
+          target,
+          unit: safeUnit.trim(),
+        }).select("*").single();
+        if (error || !tracker) return { success: false, message: error?.message ?? "Unable to create tracker." };
+        if (safeInitialValue > 0) {
+          const day = date ?? (() => {
+            const now = new Date();
+            return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+          })();
+          const { error: progressError } = await supabase.from("tracker_progress").upsert({
+            user_id: userId,
+            tracker_id: tracker.id,
+            date: day,
+            value: safeInitialValue,
+          }, { onConflict: "user_id,tracker_id,date" });
+          if (progressError) return { success: false, message: "Tracker was created, but its starting progress could not be saved: " + progressError.message, tracker };
+        }
+        return { success: true, tracker, message: "Daily action tracker saved to Lamplit." };
+      },
+    }),
+    deleteLamplitRecords: tool({
+      description: "Delete one or more Lamplit tasks and/or daily action trackers. Supports explicitly named records and task groups selected by completion status and creation order, such as all completed tasks, the latest five tasks, or the earliest five completed tasks. Resolve the complete group first, ask for confirmation once while naming every selected task/action, and only delete after the user's clear affirmative reply. Delete the whole group in one tool call; never ask separately for each item.",
+      inputSchema: z.object({
+        records: z.array(z.object({
+          recordType: z.enum(["task", "action"]),
+          name: z.string().trim().min(1).max(180),
+        })).max(100).optional(),
+        taskSelection: z.object({
+          completed: z.boolean().optional(),
+          order: z.enum(["newest", "oldest"]).optional(),
+          limit: z.number().int().min(1).max(100).optional(),
+        }).optional(),
+      }),
+      execute: async ({ records, taskSelection }) => {
+        if ((!records || records.length === 0) && !taskSelection) {
+          return { success: false, needsClarification: true, message: "Identify which tasks or actions the user wants deleted before continuing." };
+        }
+
+        const resolved: Array<{ recordType: "task" | "action"; name: string; id: string }> = [];
+
+        if (taskSelection) {
+          let taskQuery = supabase.from("tasks")
+            .select("id,title,created_at,completed,completed_at")
+            .eq("user_id", userId);
+          if (typeof taskSelection.completed === "boolean") {
+            taskQuery = taskQuery.eq("completed", taskSelection.completed);
+          }
+          const sortColumn = taskSelection.completed === true ? "completed_at" : "created_at";
+          let orderedTaskQuery = taskQuery.order(sortColumn, { ascending: taskSelection.order === "oldest", nullsFirst: false });
+          if (taskSelection.limit) orderedTaskQuery = orderedTaskQuery.limit(taskSelection.limit);
+          const { data, error } = await orderedTaskQuery;
+          if (error) return { success: false, message: error.message };
+          const selected = data ?? [];
+          resolved.push(...selected.map((task) => ({
+            recordType: "task" as const,
+            name: task.title,
+            id: task.id,
+          })));
+          if (selected.length === 0) {
+            return { success: false, message: "No tasks matched that selection. Nothing was deleted." };
+          }
+        }
+
+        if (records?.length) {
+          const uniqueRecords = records.filter((record, index) =>
+            records.findIndex((candidate) =>
+              candidate.recordType === record.recordType &&
+              candidate.name.toLowerCase() === record.name.toLowerCase(),
+            ) === index,
+          );
+          const lookups = await Promise.all(uniqueRecords.map(async (record) => {
+            if (record.recordType === "task") {
+              const { data, error } = await supabase.from("tasks")
+                .select("id,title").eq("user_id", userId).ilike("title", record.name);
+              return { record, matches: data ?? [], error };
+            }
+            const { data, error } = await supabase.from("trackers")
+              .select("id,name").eq("user_id", userId).ilike("name", record.name);
+            return { record, matches: data ?? [], error };
+          }));
+
+          const problem = lookups.find((item) => item.error || item.matches.length !== 1);
+          if (problem) {
+            if (problem.error) return { success: false, message: problem.error.message };
+            if (problem.matches.length === 0) return { success: false, message: `I couldn't find the saved ${problem.record.recordType} named ${problem.record.name}. No records were deleted.` };
+            return { success: false, needsClarification: true, message: `More than one ${problem.record.recordType} is named ${problem.record.name}. Ask which one they mean. No records were deleted.` };
+          }
+
+          for (const item of lookups) {
+            const row = item.matches[0] as { id: string; title?: string; name?: string };
+            resolved.push({
+              recordType: item.record.recordType,
+              name: item.record.recordType === "task" ? row.title! : row.name!,
+              id: row.id,
+            });
+          }
+        }
+
+        const uniqueResolved = resolved.filter((record, index) =>
+          resolved.findIndex((candidate) => candidate.recordType === record.recordType && candidate.id === record.id) === index,
+        );
+        if (uniqueResolved.length === 0) {
+          return { success: false, message: "No matching records were found. Nothing was deleted." };
+        }
+
+        const lastUserIndex = messages.map((message) => message.role).lastIndexOf("user");
+        const lastUser = lastUserIndex >= 0 ? messages[lastUserIndex] : undefined;
+        const previousUserIndex = messages.slice(0, Math.max(0, lastUserIndex))
+          .map((message) => message.role)
+          .lastIndexOf("user");
+        const confirmation = lastUser ? messageText(lastUser).trim() : "";
+        const confirmed = /^(yes|yeah|yep|sure|confirm|confirmed|do it|delete it|delete them|go ahead|please do)(?:[.! ,].*)?$/i.test(confirmation);
+        // Match the confirmation prompt in the conversation segment for this
+        // deletion request. This survives tab switches and avoids depending on
+        // the exact phrase "are you sure" used by the assistant.
+        const confirmationPrompt = messages
+          .slice(Math.max(0, previousUserIndex + 1), Math.max(0, lastUserIndex))
+          .filter((message) => message.role === "assistant")
+          .reverse()
+          .find((message) => {
+            const prompt = messageText(message).toLowerCase();
+            const asksForConfirmation =
+              /(are you sure|confirm|confirmation|want me to|want to delete|definitely want to|would you like|should i|do you want|please say yes|say yes)/i.test(prompt);
+            const refersToDeletion = /\b(delete|remove|deletion)\b/i.test(prompt);
+            const namesEveryRecord = uniqueResolved.every((record) =>
+              prompt.includes(record.name.toLowerCase()),
+            );
+            return asksForConfirmation && refersToDeletion && namesEveryRecord;
+          });
+        const allWereConfirmed = Boolean(confirmationPrompt);
+
+        if (!confirmed || !allWereConfirmed) {
+          const names = uniqueResolved.map((record) => record.name);
+          const description = names.length === 1
+            ? names[0]
+            : names.length <= 5
+              ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1]
+              : names.slice(0, -1).join(", ") + ", and " + names[names.length - 1];
+          return {
+            success: false,
+            needsConfirmation: true,
+            selectedCount: uniqueResolved.length,
+            selectedRecords: names,
+            message: `Ask once: "Are you sure you want to delete ${description}?" Name every selected record in that one confirmation. Do not delete anything yet.`,
+          };
+        }
+
+        const deletions = await Promise.all(uniqueResolved.map(async (record) => {
+          const table = record.recordType === "task" ? "tasks" : "trackers";
+          const { error } = await supabase.from(table).delete().eq("id", record.id).eq("user_id", userId);
+          return { record, success: !error, error: error?.message };
+        }));
+
+        return {
+          success: deletions.every((item) => item.success),
+          deleted: deletions.filter((item) => item.success).map((item) => item.record),
+          failures: deletions.filter((item) => !item.success),
+          message: deletions.map((item) => item.success
+            ? `Deleted ${item.record.recordType}: ${item.record.name}.`
+            : `Could not delete ${item.record.recordType} ${item.record.name}: ${item.error}`).join(" "),
+        };
+      },
+    }),
+    setReminderEnabled: tool({
+      description: "Enable or disable deadline reminders for the signed-in user's Lamplit account when they ask. This changes the saved reminders setting. Enabling the setting does not itself grant browser notification permission; tell the user if they still need to allow notifications in browser settings.",
+      inputSchema: z.object({ enabled: z.boolean() }),
+      execute: async ({ enabled }) => {
+        const { error } = await supabase.from("user_settings").upsert({
+          user_id: userId,
+          reminders_enabled: enabled,
+        }, { onConflict: "user_id" });
+        if (error) return { success: false, message: error.message };
+        return {
+          success: true,
+          enabled,
+          requiresBrowserPermission: enabled,
+          message: enabled
+            ? "Deadline reminders are enabled in the user's Lamplit settings. Browser notification permission may still need to be granted on this device."
+            : "Deadline reminders are disabled in the user's Lamplit settings.",
+        };
+      },
+    }),
+    addDailyLog: tool({
+      description: "Add a note to the user's Lamplit Daily Log. Use only when the user asks you to record, log, or add something to their daily log. Use today's local date unless the user specifies another date.",
+      inputSchema: z.object({
+        content: z.string().trim().min(1).max(4000),
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      }),
+      execute: async ({ content, date }) => {
+        const now = new Date();
+        const day = date ?? `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+        const time = `${String(now.getHours()).padStart(2, "0")} : ${String(now.getMinutes()).padStart(2, "0")}`;
+        const { data, error } = await supabase.from("daily_logs").insert({
+          user_id: userId,
+          date: day,
+          time,
+          content: content.trim(),
+          created_at: now.toISOString(),
+        }).select("*").single();
+        if (error) return { success: false, message: error.message };
+        return { success: true, log: data, message: "Daily log entry saved to Lamplit." };
+      },
+    }),
+  };
 }
 
 export const Route = createFileRoute("/api/chat")({
@@ -119,10 +478,26 @@ export const Route = createFileRoute("/api/chat")({
 
         const messages = body.messages as UIMessage[];
         let personalContext: PersonalContext | undefined;
+        let writeTools: ReturnType<typeof createLamplitTools> | undefined;
 
         if (typeof body.accessToken === "string" && body.accessToken.length > 0) {
           try {
-            personalContext = await loadPersonalContext(body.accessToken);
+            const authenticated = await getAuthenticatedSupabase(body.accessToken);
+            writeTools = createLamplitTools(authenticated.supabase, authenticated.userId, messages);
+            const latestUserText = [...messages].reverse().find((message) => message.role === "user");
+            const query = latestUserText ? messageText(latestUserText) : "";
+            const isRecordMutation =
+              /\b(add|create|delete|remove|make|enable|disable|turn on|turn off|switch on|switch off|start|stop|activate|deactivate)\b/i.test(query) &&
+              /\b(task|action|tracker|reminder)s?\b/i.test(query);
+            // CRUD tools query only the exact records they need. Avoid loading
+            // entire diary/task/tracker history before a simple write request.
+            if (!isRecordMutation) {
+              personalContext = await loadPersonalContext(
+                authenticated.supabase,
+                authenticated.userId,
+                messages.map(messageText).join("\n").slice(-6000),
+              );
+            }
           } catch (error) {
             const message = error instanceof Error ? error.message : "Unable to load your Lamplit data.";
             const status = message.startsWith("Your session") ? 401 : 500;
@@ -133,8 +508,14 @@ export const Route = createFileRoute("/api/chat")({
         const groq = createGroq({ apiKey: key });
         const result = streamText({
           model: groq("openai/gpt-oss-20b"),
-          system: systemPrompt(typeof body.name === "string" ? body.name : "", personalContext),
-          messages: await convertToModelMessages(messages),
+          system: [
+            systemPrompt(typeof body.name === "string" ? body.name : "", personalContext),
+            "For tasks: ask for a task title if missing, then ask for the due date AND time if the user has not provided them. If the user explicitly wants no deadline, save with noDeadlineConfirmed=true and dueAt=null. Tasks do not have goals, counts, targets, or units. Never invent task details or use your own clarification as a title. For daily action trackers: collect the action name and daily target number; a unit is optional. If the user asks to add both a task and an action, handle both in the same turn and ask one combined clarification only for missing details. For deleting: use deleteLamplitRecords for every deletion request. It supports named records and taskSelection filters: set completed=true for completed tasks, order='newest' for latest or order='oldest' for earliest, and limit for a requested number; omit limit to select all matching tasks. For requests such as all completed tasks, latest five completed tasks, or earliest five tasks, select the full group in one tool call. The tool returns the selected names; ask one confirmation naming the entire group. After the user's affirmative reply, call the same tool once with the same selection. The tool validates that the affirmative reply follows a confirmation naming every selected record. Do not ask for confirmation again after the tool succeeds; report the result and stop. A tab switch does not cancel an already given confirmation. For reminder settings: use setReminderEnabled when the user asks to enable or disable reminders; explain that browser notification permission may still be required. Reminders created as tasks need a title and date/time. Keep CRUD responses brief and do not claim success unless the tool confirms it.",
+            writeTools ? "This is a signed-in account. You can write tasks, action trackers, and reminder settings using the tools. Never create, change, or delete records unless the user asks." : "This is guest mode or an unauthenticated chat. You cannot take actions on the user's behalf: do not create, edit, delete, or manage tasks, action trackers, reminders, or daily logs. You may discuss them, answer questions, and suggest steps, but the user must make every change themselves. Explain that Lumen's record-management actions require signing in. Never imply that an operation was completed, and do not call unavailable tools.",
+          ].join("\n\n"),
+          messages: await convertToModelMessages(limitConversation(messages)),
+          tools: writeTools,
+          stopWhen: writeTools ? stepCountIs(3) : undefined,
           abortSignal: request.signal,
         });
 
