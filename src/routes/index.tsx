@@ -2091,7 +2091,7 @@ function SettingsView({
             you open Lamplit. You can also allow device notifications for a nudge an hour before
             each deadline.
           </p>
-          {enabled ? (
+          {enableReminders ? (
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {permission !== "granted" && (
                   <button
