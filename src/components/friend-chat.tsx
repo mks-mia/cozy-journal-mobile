@@ -697,7 +697,7 @@ function ChatWindow({
 
   // Persist completed messages after the database history has loaded.
   useEffect(() => {
-    if (historyLoading || busy || !user || messages.length === 0) {
+    if (historyLoading || !user || messages.length === 0) {
       return;
     }
 
@@ -711,7 +711,8 @@ function ChatWindow({
         if (
           savedMessageIds.current.has(message.id) ||
           savingMessageIds.current.has(message.id) ||
-          (message.role !== "user" && message.role !== "assistant")
+          (message.role !== "user" && message.role !== "assistant") ||
+          (busy && message.role !== "user")
         ) {
           continue;
         }
