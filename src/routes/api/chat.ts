@@ -361,14 +361,31 @@ function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, u
           return { success: false, message: "No matching records were found. Nothing was deleted." };
         }
 
-        const recent = messages.slice(-6);
-        const lastUser = [...recent].reverse().find((message) => message.role === "user");
-        const priorAssistant = [...recent].reverse().find((message) => message.role === "assistant");
+        const lastUserIndex = messages.map((message) => message.role).lastIndexOf("user");
+        const lastUser = lastUserIndex >= 0 ? messages[lastUserIndex] : undefined;
+        const previousUserIndex = messages.slice(0, Math.max(0, lastUserIndex))
+          .map((message) => message.role)
+          .lastIndexOf("user");
         const confirmation = lastUser ? messageText(lastUser).trim() : "";
         const confirmed = /^(yes|yeah|yep|sure|confirm|confirmed|do it|delete it|delete them|go ahead|please do)(?:[.! ,].*)?$/i.test(confirmation);
-        const asked = priorAssistant ? messageText(priorAssistant).toLowerCase() : "";
-        const allWereConfirmed = asked.includes("are you sure") &&
-          uniqueResolved.every((record) => asked.includes(record.name.toLowerCase()));
+        // Match the confirmation prompt in the conversation segment for this
+        // deletion request. This survives tab switches and avoids depending on
+        // the exact phrase "are you sure" used by the assistant.
+        const confirmationPrompt = messages
+          .slice(Math.max(0, previousUserIndex + 1), Math.max(0, lastUserIndex))
+          .filter((message) => message.role === "assistant")
+          .reverse()
+          .find((message) => {
+            const prompt = messageText(message).toLowerCase();
+            const asksForConfirmation =
+              /\\b(are you sure|confirm|confirmation|want me to|would you like me to|should i|do you want me to|please say yes|say yes)\\b/i.test(prompt);
+            const refersToDeletion = /\\b(delete|remove|deletion)\\b/i.test(prompt);
+            const namesEveryRecord = uniqueResolved.every((record) =>
+              prompt.includes(record.name.toLowerCase()),
+            );
+            return asksForConfirmation && refersToDeletion && namesEveryRecord;
+          });
+        const allWereConfirmed = Boolean(confirmationPrompt);
 
         if (!confirmed || !allWereConfirmed) {
           const names = uniqueResolved.map((record) => record.name);
@@ -493,8 +510,8 @@ export const Route = createFileRoute("/api/chat")({
           model: groq("openai/gpt-oss-20b"),
           system: [
             systemPrompt(typeof body.name === "string" ? body.name : "", personalContext),
-            "For tasks: ask for a task title if missing, then ask for the due date AND time if the user has not provided them. If the user explicitly wants no deadline, save with noDeadlineConfirmed=true and dueAt=null. Tasks do not have goals, counts, targets, or units. Never invent task details or use your own clarification as a title. For daily action trackers: collect the action name and daily target number; a unit is optional. If the user asks to add both a task and an action, handle both in the same turn and ask one combined clarification only for missing details. For deleting: use deleteLamplitRecords for every deletion request. It supports named records and taskSelection filters: set completed=true for completed tasks, order='newest' for latest or order='oldest' for earliest, and limit for a requested number; omit limit to select all matching tasks. For requests such as all completed tasks, latest five completed tasks, or earliest five tasks, select the full group in one tool call. The tool returns the selected names; ask one confirmation naming the entire group. After the user's affirmative reply, call the same tool once with the same selection and do not ask one-by-one. For reminder settings: use setReminderEnabled when the user asks to enable or disable reminders; explain that browser notification permission may still be required. Reminders created as tasks need a title and date/time. Keep CRUD responses brief and do not claim success unless the tool confirms it.",
-            writeTools ? "This is a signed-in account. You can write tasks, action trackers, and reminder settings using the tools. Never create, change, or delete records unless the user asks." : "This is guest mode or an unauthenticated chat. You cannot save tasks, action trackers, reminders, or logs from Lumen in guest mode. If the user asks you to add, edit, delete, or change one of these, clearly explain that AI record management is available only after signing in. Do not imply that an operation was completed, and do not call unavailable tools.",
+            "For tasks: ask for a task title if missing, then ask for the due date AND time if the user has not provided them. If the user explicitly wants no deadline, save with noDeadlineConfirmed=true and dueAt=null. Tasks do not have goals, counts, targets, or units. Never invent task details or use your own clarification as a title. For daily action trackers: collect the action name and daily target number; a unit is optional. If the user asks to add both a task and an action, handle both in the same turn and ask one combined clarification only for missing details. For deleting: use deleteLamplitRecords for every deletion request. It supports named records and taskSelection filters: set completed=true for completed tasks, order='newest' for latest or order='oldest' for earliest, and limit for a requested number; omit limit to select all matching tasks. For requests such as all completed tasks, latest five completed tasks, or earliest five tasks, select the full group in one tool call. The tool returns the selected names; ask one confirmation naming the entire group. After the user's affirmative reply, call the same tool once with the same selection. The tool validates that the affirmative reply follows a confirmation naming every selected record. Do not ask for confirmation again after the tool succeeds; report the result and stop. A tab switch does not cancel an already given confirmation. For reminder settings: use setReminderEnabled when the user asks to enable or disable reminders; explain that browser notification permission may still be required. Reminders created as tasks need a title and date/time. Keep CRUD responses brief and do not claim success unless the tool confirms it.",
+            writeTools ? "This is a signed-in account. You can write tasks, action trackers, and reminder settings using the tools. Never create, change, or delete records unless the user asks." : "This is guest mode or an unauthenticated chat. You cannot take actions on the user's behalf: do not create, edit, delete, or manage tasks, action trackers, reminders, or daily logs. You may discuss them, answer questions, and suggest steps, but the user must make every change themselves. Explain that Lumen's record-management actions require signing in. Never imply that an operation was completed, and do not call unavailable tools.",
           ].join("\n\n"),
           messages: await convertToModelMessages(limitConversation(messages)),
           tools: writeTools,
