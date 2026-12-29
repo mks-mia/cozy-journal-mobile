@@ -298,15 +298,17 @@ function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, u
 
         if (taskSelection) {
           let taskQuery = supabase.from("tasks")
-            .select("id,title,created_at,completed")
+            .select("id,title,created_at,completed,completed_at")
             .eq("user_id", userId);
           if (typeof taskSelection.completed === "boolean") {
             taskQuery = taskQuery.eq("completed", taskSelection.completed);
           }
-          const { data, error } = await taskQuery
-            .order("created_at", { ascending: taskSelection.order === "oldest" });
+          const sortColumn = taskSelection.completed === true ? "completed_at" : "created_at";
+          let orderedTaskQuery = taskQuery.order(sortColumn, { ascending: taskSelection.order === "oldest", nullsFirst: false });
+          if (taskSelection.limit) orderedTaskQuery = orderedTaskQuery.limit(taskSelection.limit);
+          const { data, error } = await orderedTaskQuery;
           if (error) return { success: false, message: error.message };
-          const selected = taskSelection.limit ? (data ?? []).slice(0, taskSelection.limit) : (data ?? []);
+          const selected = data ?? [];
           resolved.push(...selected.map((task) => ({
             recordType: "task" as const,
             name: task.title,
