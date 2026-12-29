@@ -277,58 +277,117 @@ function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, u
       },
     }),
     deleteLamplitRecords: tool({
-      description: "Delete one or more Lamplit tasks and/or daily action trackers. Ask for confirmation once for the entire requested group, naming every record. Only call after the user's clear affirmative confirmation. When multiple records were requested, delete all of them in this single tool call.",
+      description: "Delete one or more Lamplit tasks and/or daily action trackers. Supports explicitly named records and task groups selected by completion status and creation order, such as all completed tasks, the latest five tasks, or the earliest five completed tasks. Resolve the complete group first, ask for confirmation once while naming every selected task/action, and only delete after the user's clear affirmative reply. Delete the whole group in one tool call; never ask separately for each item.",
       inputSchema: z.object({
         records: z.array(z.object({
           recordType: z.enum(["task", "action"]),
           name: z.string().trim().min(1).max(180),
-        })).min(1).max(6),
+        })).max(100).optional(),
+        taskSelection: z.object({
+          completed: z.boolean().optional(),
+          order: z.enum(["newest", "oldest"]).optional(),
+          limit: z.number().int().min(1).max(100).optional(),
+        }).optional(),
       }),
-      execute: async ({ records }) => {
-        const recent = messages.slice(-4);
+      execute: async ({ records, taskSelection }) => {
+        if ((!records || records.length === 0) && !taskSelection) {
+          return { success: false, needsClarification: true, message: "Identify which tasks or actions the user wants deleted before continuing." };
+        }
+
+        const resolved: Array<{ recordType: "task" | "action"; name: string; id: string }> = [];
+
+        if (taskSelection) {
+          let taskQuery = supabase.from("tasks")
+            .select("id,title,created_at,completed")
+            .eq("user_id", userId);
+          if (typeof taskSelection.completed === "boolean") {
+            taskQuery = taskQuery.eq("completed", taskSelection.completed);
+          }
+          const { data, error } = await taskQuery
+            .order("created_at", { ascending: taskSelection.order === "oldest" });
+          if (error) return { success: false, message: error.message };
+          const selected = taskSelection.limit ? (data ?? []).slice(0, taskSelection.limit) : (data ?? []);
+          resolved.push(...selected.map((task) => ({
+            recordType: "task" as const,
+            name: task.title,
+            id: task.id,
+          })));
+          if (selected.length === 0) {
+            return { success: false, message: "No tasks matched that selection. Nothing was deleted." };
+          }
+        }
+
+        if (records?.length) {
+          const uniqueRecords = records.filter((record, index) =>
+            records.findIndex((candidate) =>
+              candidate.recordType === record.recordType &&
+              candidate.name.toLowerCase() === record.name.toLowerCase(),
+            ) === index,
+          );
+          const lookups = await Promise.all(uniqueRecords.map(async (record) => {
+            if (record.recordType === "task") {
+              const { data, error } = await supabase.from("tasks")
+                .select("id,title").eq("user_id", userId).ilike("title", record.name);
+              return { record, matches: data ?? [], error };
+            }
+            const { data, error } = await supabase.from("trackers")
+              .select("id,name").eq("user_id", userId).ilike("name", record.name);
+            return { record, matches: data ?? [], error };
+          }));
+
+          const problem = lookups.find((item) => item.error || item.matches.length !== 1);
+          if (problem) {
+            if (problem.error) return { success: false, message: problem.error.message };
+            if (problem.matches.length === 0) return { success: false, message: `I couldn't find the saved ${problem.record.recordType} named ${problem.record.name}. No records were deleted.` };
+            return { success: false, needsClarification: true, message: `More than one ${problem.record.recordType} is named ${problem.record.name}. Ask which one they mean. No records were deleted.` };
+          }
+
+          for (const item of lookups) {
+            const row = item.matches[0] as { id: string; title?: string; name?: string };
+            resolved.push({
+              recordType: item.record.recordType,
+              name: item.record.recordType === "task" ? row.title! : row.name!,
+              id: row.id,
+            });
+          }
+        }
+
+        const uniqueResolved = resolved.filter((record, index) =>
+          resolved.findIndex((candidate) => candidate.recordType === record.recordType && candidate.id === record.id) === index,
+        );
+        if (uniqueResolved.length === 0) {
+          return { success: false, message: "No matching records were found. Nothing was deleted." };
+        }
+
+        const recent = messages.slice(-6);
         const lastUser = [...recent].reverse().find((message) => message.role === "user");
         const priorAssistant = [...recent].reverse().find((message) => message.role === "assistant");
-        const confirmation = lastUser ? messageText(lastUser).trim().toLowerCase() : "";
-        const confirmed = /^(yes|yeah|yep|sure|confirm|confirmed|do it|delete it|go ahead)(?:[.! ,].*)?$/.test(confirmation);
+        const confirmation = lastUser ? messageText(lastUser).trim() : "";
+        const confirmed = /^(yes|yeah|yep|sure|confirm|confirmed|do it|delete it|delete them|go ahead|please do)(?:[.! ,].*)?$/i.test(confirmation);
         const asked = priorAssistant ? messageText(priorAssistant).toLowerCase() : "";
-        const allWereConfirmed = records.every((record) =>
-          asked.includes("are you sure") && asked.includes(record.name.toLowerCase()),
-        );
+        const allWereConfirmed = asked.includes("are you sure") &&
+          uniqueResolved.every((record) => asked.includes(record.name.toLowerCase()));
+
         if (!confirmed || !allWereConfirmed) {
-          const names = records.map((record) => record.name).join(" and ");
-          return { success: false, needsConfirmation: true, message: `Ask once: "Are you sure you wanna delete ${names}?" Do not delete yet.` };
+          const names = uniqueResolved.map((record) => record.name);
+          const description = names.length === 1
+            ? names[0]
+            : names.length <= 5
+              ? names.slice(0, -1).join(", ") + " and " + names[names.length - 1]
+              : names.slice(0, -1).join(", ") + ", and " + names[names.length - 1];
+          return {
+            success: false,
+            needsConfirmation: true,
+            selectedCount: uniqueResolved.length,
+            selectedRecords: names,
+            message: `Ask once: "Are you sure you want to delete ${description}?" Name every selected record in that one confirmation. Do not delete anything yet.`,
+          };
         }
 
-        const uniqueRecords = records.filter((record, index) =>
-          records.findIndex((candidate) =>
-            candidate.recordType === record.recordType &&
-            candidate.name.toLowerCase() === record.name.toLowerCase(),
-          ) === index,
-        );
-
-        const lookups = await Promise.all(uniqueRecords.map(async (record) => {
-          if (record.recordType === "task") {
-            const { data, error } = await supabase.from("tasks")
-              .select("id,title").eq("user_id", userId).ilike("title", record.name);
-            return { record, matches: data ?? [], error };
-          }
-          const { data, error } = await supabase.from("trackers")
-            .select("id,name").eq("user_id", userId).ilike("name", record.name);
-          return { record, matches: data ?? [], error };
-        }));
-
-        const problem = lookups.find((item) => item.error || item.matches.length !== 1);
-        if (problem) {
-          if (problem.error) return { success: false, message: problem.error.message };
-          if (problem.matches.length === 0) return { success: false, message: `I couldn't find the saved ${problem.record.recordType} named ${problem.record.name}. No records were deleted.` };
-          return { success: false, needsClarification: true, message: `More than one ${problem.record.recordType} is named ${problem.record.name}. Ask which one they mean. No records were deleted.` };
-        }
-
-        const deletions = await Promise.all(lookups.map(async (item) => {
-          const id = (item.matches[0] as { id: string }).id;
-          const table = item.record.recordType === "task" ? "tasks" : "trackers";
-          const { error } = await supabase.from(table).delete().eq("id", id).eq("user_id", userId);
-          return { record: item.record, success: !error, error: error?.message };
+        const deletions = await Promise.all(uniqueResolved.map(async (record) => {
+          const table = record.recordType === "task" ? "tasks" : "trackers";
+          const { error } = await supabase.from(table).delete().eq("id", record.id).eq("user_id", userId);
+          return { record, success: !error, error: error?.message };
         }));
 
         return {
@@ -432,7 +491,7 @@ export const Route = createFileRoute("/api/chat")({
           model: groq("openai/gpt-oss-20b"),
           system: [
             systemPrompt(typeof body.name === "string" ? body.name : "", personalContext),
-            "For tasks: ask for a task title if missing, then ask for the due date AND time if the user has not provided them. If the user explicitly wants no deadline, save with noDeadlineConfirmed=true and dueAt=null. Tasks do not have goals, counts, targets, or units. Never invent task details or use your own clarification as a title. For daily action trackers: collect the action name and daily target number; a unit is optional. If the user asks to add both a task and an action, handle both in the same turn and ask one combined clarification only for missing details. For deleting: identify every requested task/action, ask once for confirmation naming all records (for example, 'Are you sure you wanna delete both Reading and Buy milk?'), then after the user's yes call deleteLamplitRecords exactly once with every requested record. Do not ask for confirmation again for the second item. For reminder settings: use setReminderEnabled when the user asks to enable or disable reminders; explain that browser notification permission may still be required. Reminders created as tasks need a title and date/time. Keep CRUD responses brief and do not claim success unless the tool confirms it.",
+            "For tasks: ask for a task title if missing, then ask for the due date AND time if the user has not provided them. If the user explicitly wants no deadline, save with noDeadlineConfirmed=true and dueAt=null. Tasks do not have goals, counts, targets, or units. Never invent task details or use your own clarification as a title. For daily action trackers: collect the action name and daily target number; a unit is optional. If the user asks to add both a task and an action, handle both in the same turn and ask one combined clarification only for missing details. For deleting: use deleteLamplitRecords for every deletion request. It supports named records and taskSelection filters: set completed=true for completed tasks, order='newest' for latest or order='oldest' for earliest, and limit for a requested number; omit limit to select all matching tasks. For requests such as all completed tasks, latest five completed tasks, or earliest five tasks, select the full group in one tool call. The tool returns the selected names; ask one confirmation naming the entire group. After the user's affirmative reply, call the same tool once with the same selection and do not ask one-by-one. For reminder settings: use setReminderEnabled when the user asks to enable or disable reminders; explain that browser notification permission may still be required. Reminders created as tasks need a title and date/time. Keep CRUD responses brief and do not claim success unless the tool confirms it.",
             writeTools ? "This is a signed-in account. You can write tasks, action trackers, and reminder settings using the tools. Never create, change, or delete records unless the user asks." : "This is guest mode or an unauthenticated chat. You cannot save tasks, action trackers, reminders, or logs from Lumen in guest mode. If the user asks you to add, edit, delete, or change one of these, clearly explain that AI record management is available only after signing in. Do not imply that an operation was completed, and do not call unavailable tools.",
           ].join("\n\n"),
           messages: await convertToModelMessages(limitConversation(messages)),
