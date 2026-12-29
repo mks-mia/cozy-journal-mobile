@@ -159,12 +159,6 @@ function DiaryApp() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideStep, setGuideStep] = useState(0);
   const [navScrolled, setNavScrolled] = useState(false);
-  const guideCompletionKey = userId
-    ? `lamplit.guideCompleted.${userId}`
-    : isGuest
-      ? "lamplit.guideCompleted.guest"
-      : null;
-
   useEffect(() => {
     const handleScroll = (event: Event) => {
       const target = event.target as HTMLElement | null;
@@ -175,11 +169,9 @@ function DiaryApp() {
   }, []);
 
   useEffect(() => {
-    if (!guideCompletionKey) return;
-
-    const completed = localStorage.getItem(guideCompletionKey);
-    if (completed !== "true") setGuideOpen(true);
-  }, [guideCompletionKey]);
+    // Show the guide for every signed-in or guest app session, including returning users.
+    if (userId || isGuest) setGuideOpen(true);
+  }, [userId, isGuest]);
 
   useEffect(() => {
     const savedTheme = localStorage.getItem("lamplit.theme");
@@ -492,9 +484,6 @@ function DiaryApp() {
   };
 
   const finishGuide = () => {
-    if (guideCompletionKey) {
-      localStorage.setItem(guideCompletionKey, "true");
-    }
     setGuideOpen(false);
     setGuideStep(0);
   };
