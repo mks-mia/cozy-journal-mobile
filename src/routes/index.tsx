@@ -1526,6 +1526,17 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
         size,
       };
     });
+    const resizeArena = () => {
+      width = arena.clientWidth;
+      height = arena.clientHeight;
+      for (const body of bodies) {
+        body.x = Math.max(0, Math.min(Math.max(0, width - body.size), body.x));
+        body.y = Math.max(0, Math.min(Math.max(0, height - body.size), body.y));
+      }
+    };
+    const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resizeArena) : null;
+    resizeObserver?.observe(arena);
+    window.addEventListener("resize", resizeArena);
     const tick = (time: number) => {
       if (document.hidden) {
         previous = time;
@@ -1585,7 +1596,11 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(frame);
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", resizeArena);
+    };
   }, [tasks.map((task) => task.id).join("|")]);
 
   const showNotice = (label: string) => {
@@ -1639,7 +1654,7 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
   });
 
   return (
-    <div ref={arenaRef} className="relative h-[min(58vh,560px)] min-h-[350px] w-full overflow-hidden rounded-[24px] border border-white/55 bg-white/15 sm:min-h-[390px]">
+    <div ref={arenaRef} className="relative h-[min(58dvh,560px)] min-h-[320px] w-full overflow-hidden rounded-[24px] border border-white/55 bg-white/15 sm:min-h-[390px]">
       {tasks.map((task, index) => (
         <div
           key={task.id}
@@ -2797,13 +2812,14 @@ function StatsView() {
                     </div>
                   </div>
 
-                  <div className="mt-2.5 flex h-10 items-end gap-[3px]" aria-hidden>
+                  <div className="mt-2.5 flex h-[58px] items-end gap-[3px]">
                     {days14.map((d) => {
                       const actual = progress[d]?.[t.id] ?? 0;
                       const p = dayPct(actual, t.target);
                       return (
                         <div key={d} className="flex min-w-0 flex-1 flex-col items-center justify-end gap-1" title={`${shortDate(d)} — ${actual} / ${t.target} ${t.unit}`}>
                           
+                          <span className="font-mono text-[8px] leading-none tabular-nums text-ink-soft">{actual}</span>
                           <div className={`w-full rounded-sm transition-colors ${actual > 0 ? "bg-lamplight" : "bg-[#A58AB9]/25"}`} style={{ height: `${Math.max(3, p * 28)}px` }} />
                         </div>
                       );
