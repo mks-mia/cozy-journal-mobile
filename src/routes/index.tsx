@@ -1513,6 +1513,7 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
     let width = arena.clientWidth;
     let height = arena.clientHeight;
     const nodes = new Map<string, HTMLElement>();
+    const mobileMotionBoost = window.matchMedia("(pointer: coarse)").matches ? 1.5 : 1;
     const bodies = tasks.map((task, i) => {
       const node = arena.querySelector<HTMLElement>(`[data-floating-task="${task.id}"]`);
       if (node) nodes.set(task.id, node);
@@ -1521,8 +1522,8 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
         id: task.id,
         x: Math.random() * Math.max(1, width - size),
         y: Math.random() * Math.max(1, height - size),
-        vx: (i % 2 ? -1 : 1) * (0.55 + Math.random() * 0.55),
-        vy: (i % 3 ? 1 : -1) * (0.5 + Math.random() * 0.55),
+        vx: (i % 2 ? -1 : 1) * (0.55 + Math.random() * 0.55) * mobileMotionBoost,
+        vy: (i % 3 ? 1 : -1) * (0.5 + Math.random() * 0.55) * mobileMotionBoost,
         size,
       };
     });
@@ -1660,7 +1661,7 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
           key={task.id}
           data-floating-task={task.id}
           className={`absolute left-0 top-0 flex aspect-square min-h-[126px] w-[clamp(126px,32vw,164px)] flex-col items-center justify-center rounded-full border border-white/70 bg-[linear-gradient(145deg,rgb(255_255_255_/_82%),rgb(245_232_216_/_72%))] px-3 py-3 text-center shadow-[0_12px_28px_rgba(70,55,65,0.13),inset_0_2px_8px_rgba(255,255,255,0.9)] backdrop-blur-xl ring-1 ring-ink/10 sm:min-h-[142px] sm:w-[clamp(142px,18vw,180px)] xl:w-[clamp(150px,14vw,190px)] ${urgency(task, now) === "overdue" ? "outline outline-1 outline-alert/40" : ""}`}
-          style={{ zIndex: index + 1 }}
+          style={{ zIndex: index + 1, willChange: "transform" }}
         >
           <p className="line-clamp-3 w-full break-words font-serif text-[13px] font-semibold leading-tight text-ink sm:text-[15px]">{task.title}</p>
           {task.dueAt !== null && <p className="mt-1 max-w-full truncate font-mono text-[8px] text-ink-soft sm:text-[9px]">{dueTime(task.dueAt)}</p>}
