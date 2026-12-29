@@ -378,8 +378,8 @@ function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, u
           .find((message) => {
             const prompt = messageText(message).toLowerCase();
             const asksForConfirmation =
-              /\b(are you sure|confirm|confirmation|want me to|would you like me to|should i|do you want me to|please say yes|say yes)\\b/i.test(prompt);
-            const refersToDeletion = /\b(delete|remove|deletion)\\b/i.test(prompt);
+              /\b(are you sure|confirm|confirmation|want me to|would you like me to|should i|do you want me to|please say yes|say yes)\b/i.test(prompt);
+            const refersToDeletion = /\b(delete|remove|deletion)\b/i.test(prompt);
             const namesEveryRecord = uniqueResolved.every((record) =>
               prompt.includes(record.name.toLowerCase()),
             );
