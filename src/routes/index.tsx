@@ -159,7 +159,6 @@ function DiaryApp() {
   const [guideOpen, setGuideOpen] = useState(false);
   const [guideStep, setGuideStep] = useState(0);
   const [navScrolled, setNavScrolled] = useState(false);
-
   useEffect(() => {
     const handleScroll = (event: Event) => {
       const target = event.target as HTMLElement | null;
@@ -170,16 +169,9 @@ function DiaryApp() {
   }, []);
 
   useEffect(() => {
-    if (!userId) return;
-
-    const completed = localStorage.getItem(
-      `lamplit.guideCompleted.${userId}`,
-    );
-
-    if (completed !== "true") {
-      setGuideOpen(true);
-    }
-  }, [userId]);
+    // Show the guide for every signed-in or guest app session, including returning users.
+    if (userId || isGuest) setGuideOpen(true);
+  }, [userId, isGuest]);
 
   useEffect(() => {
     const savedTheme = localStorage.getItem("lamplit.theme");
@@ -492,10 +484,6 @@ function DiaryApp() {
   };
 
   const finishGuide = () => {
-    localStorage.setItem(
-      `lamplit.guideCompleted.${userId}`,
-      "true",
-    );
     setGuideOpen(false);
     setGuideStep(0);
   };
@@ -627,6 +615,7 @@ function DiaryApp() {
         />
         {guideOpen && (
           <GuidePopup
+            isGuest={isGuest}
             step={guideStep}
             onNext={nextGuideStep}
             onBack={previousGuideStep}
@@ -2597,11 +2586,13 @@ function BottomNav({
 }
 
 function GuidePopup({
+  isGuest,
   step,
   onNext,
   onBack,
   onSkip,
 }: {
+  isGuest: boolean;
   step: number;
   onNext: () => void;
   onBack: () => void;
@@ -2644,10 +2635,12 @@ function GuidePopup({
       section: "04 · FRIEND CHAT WITH LUMEN",
       description:
         "Lumen is here for the in-between moments: when you want to talk something through, untangle a thought, reflect on your day, or turn an intention into a practical next step.",
-      detail:
-        "You can ask Lumen about your saved Lamplit tasks and daily actions, and ask it to create or manage supported records and reminder preferences. For changes to saved information, Lumen should explain what it plans to do first and ask for confirmation when a change is destructive.",
-      tip:
-        "Lumen's record-management tools require a signed-in account. Guest mode can chat, but it cannot save or change your tasks, actions, or reminders.",
+      detail: isGuest
+        ? "In guest mode, Lumen can talk things through, answer questions, and suggest ways to organize your day. It cannot take actions on your behalf or access and manage saved Lamplit records."
+        : "You can ask Lumen about your saved Lamplit tasks and daily actions, and ask it to create or manage supported records and reminder preferences. For changes to saved information, Lumen should explain what it plans to do first and ask for confirmation when a change is destructive.",
+      tip: isGuest
+        ? "You stay in control of every change in guest mode: add, edit, and delete your tasks and daily actions yourself. Sign in to use Lumen's record-management tools."
+        : "Lumen can manage supported records in your account when you ask. It should identify the change first and confirm before deleting saved information.",
     },
     {
       icon: "chart-no-axes-column-increasing",
