@@ -145,7 +145,7 @@ function limitConversation(
     let remainingText = maxTextPerMessage;
     const parts = (message.parts ?? []).map((part) => {
       if (part.type !== "text") return part;
-      const text = part.text.slice(-remainingText);
+      const text = part.text.slice(Math.max(0, part.text.length - remainingText));
       remainingText = Math.max(0, remainingText - text.length);
       return { ...part, text };
     });
