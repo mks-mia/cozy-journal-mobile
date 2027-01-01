@@ -92,7 +92,10 @@ function GuestChatWindow({ sessionId, name, onFirstMessage }: { sessionId: strin
   const [messageTimes, setMessageTimes] = useState<Record<string, string>>({});
   const boxRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const transport = useMemo(() => new DefaultChatTransport({ api: "/api/chat", body: { name } }), [name]);
+  const transport = useMemo(() => new DefaultChatTransport({
+    api: "/api/chat",
+    body: { name, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
+  }), [name]);
   const { messages, setMessages, sendMessage, status } = useChat({
     id: sessionId, transport,
     onError: (chatError) => setError(chatError.message || "Something went wrong."),
@@ -534,7 +537,7 @@ function ChatWindow({
     () =>
       new DefaultChatTransport({
         api: "/api/chat",
-        body: { name },
+        body: { name, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone },
       }),
     [name],
   );
