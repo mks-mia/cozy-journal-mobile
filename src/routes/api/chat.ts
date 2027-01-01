@@ -96,7 +96,7 @@ function messageText(message: UIMessage): string {
 }
 
 function localDateTimeToUtc(value: string, timeZone: string): string {
-  const match = /^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2})(?::(\\d{2}))?/.exec(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(value);
   if (!match) {
     const parsed = new Date(value);
     if (!Number.isFinite(parsed.getTime())) throw new Error("The task deadline is not a valid date and time.");
@@ -130,7 +130,7 @@ function localDateTimeToUtc(value: string, timeZone: string): string {
 }
 
 function normalizeRecordName(value: string): string {
-  return value.normalize("NFKD").replace(/[\\u0300-\\u036f]/g, "").toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]/gu, "");
+  return value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
 function limitConversation(messages: UIMessage[]): UIMessage[] {
