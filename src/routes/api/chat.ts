@@ -133,13 +133,19 @@ function normalizeRecordName(value: string): string {
   return value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
-function limitConversation(messages: UIMessage[]): UIMessage[] {
-  // Recent turns retain conversational continuity without resending the entire chat.
-  return messages.slice(-8).map((message) => {
-    let remainingText = 1800;
+function limitConversation(
+  messages: UIMessage[],
+  options: { maxMessages?: number; maxTextPerMessage?: number } = {},
+): UIMessage[] {
+  // Keep recent context for continuity and deletion confirmations without
+  // resending long chat histories on every model request.
+  const maxMessages = options.maxMessages ?? 8;
+  const maxTextPerMessage = options.maxTextPerMessage ?? 1800;
+  return messages.slice(-maxMessages).map((message) => {
+    let remainingText = maxTextPerMessage;
     const parts = (message.parts ?? []).map((part) => {
       if (part.type !== "text") return part;
-      const text = part.text.slice(0, remainingText);
+      const text = part.text.slice(-remainingText);
       remainingText = Math.max(0, remainingText - text.length);
       return { ...part, text };
     });
@@ -523,6 +529,11 @@ export const Route = createFileRoute("/api/chat")({
         }
 
         const messages = body.messages as UIMessage[];
+        const latestUserText = [...messages].reverse().find((message) => message.role === "user");
+        const latestQuery = latestUserText ? messageText(latestUserText) : "";
+        const isRecordMutation =
+          /\b(add|create|delete|remove|make|enable|disable|turn on|turn off|switch on|switch off|start|stop|activate|deactivate)\b/i.test(latestQuery) &&
+          /\b(task|action|tracker|reminder)s?\b/i.test(latestQuery);
         let personalContext: PersonalContext | undefined;
         let writeTools: ReturnType<typeof createLamplitTools> | undefined;
         let timeZone = "UTC";
@@ -538,11 +549,6 @@ export const Route = createFileRoute("/api/chat")({
               timeZone = "UTC";
             }
             writeTools = createLamplitTools(authenticated.supabase, authenticated.userId, messages, timeZone);
-            const latestUserText = [...messages].reverse().find((message) => message.role === "user");
-            const query = latestUserText ? messageText(latestUserText) : "";
-            const isRecordMutation =
-              /\b(add|create|delete|remove|make|enable|disable|turn on|turn off|switch on|switch off|start|stop|activate|deactivate)\b/i.test(query) &&
-              /\b(task|action|tracker|reminder)s?\b/i.test(query);
             // CRUD tools query only the exact records they need. Avoid loading
             // entire diary/task/tracker history before a simple write request.
             if (!isRecordMutation) {
@@ -568,7 +574,11 @@ export const Route = createFileRoute("/api/chat")({
             "For tasks: ask for a task title if missing, then ask for the due date AND time if the user has not provided them. If the user explicitly wants no deadline, save with noDeadlineConfirmed=true and dueAt=null. Tasks do not have goals, counts, targets, or units. Never invent task details or use your own clarification as a title. For daily action trackers: collect the action name and daily target number; a unit is optional. If the user asks to add both a task and an action, handle both in the same turn and ask one combined clarification only for missing details. For deleting: use deleteLamplitRecords for every deletion request. Match the user's reference to a saved task/action even when capitalization, spaces, punctuation, or minor formatting differ; use the saved record's exact name in the tool call. Do not require the user to repeat the exact saved title. If multiple records could match, ask which one. The tool also supports taskSelection filters: set completed=true for completed tasks, order='newest' for latest or order='oldest' for earliest, and limit for a requested number; omit limit to select all matching tasks. For requests such as all completed tasks, latest five completed tasks, or earliest five tasks, select the full group in one tool call. The tool returns the selected names; ask one confirmation naming the entire group. After the user's affirmative reply, call the same tool once with the same selection. The tool validates that the affirmative reply follows a confirmation naming every selected record. Do not ask for confirmation again after the tool succeeds; report the result and stop. A tab switch does not cancel an already given confirmation. For reminder settings: use setReminderEnabled when the user asks to enable or disable reminders; explain that browser notification permission may still be required. Reminders created as tasks need a title and date/time. Keep CRUD responses brief and do not claim success unless the tool confirms it.",
             writeTools ? "This is a signed-in account. You can write tasks, action trackers, and reminder settings using the tools. Never create, change, or delete records unless the user asks." : "This is guest mode or an unauthenticated chat. You cannot take actions on the user's behalf: do not create, edit, delete, or manage tasks, action trackers, reminders, or daily logs. You may discuss them, answer questions, and suggest steps, but the user must make every change themselves. Explain that Lumen's record-management actions require signing in. Never imply that an operation was completed, and do not call unavailable tools.",
           ].join("\n\n"),
-          messages: await convertToModelMessages(limitConversation(messages)),
+          messages: await convertToModelMessages(
+            limitConversation(messages, isRecordMutation
+              ? { maxMessages: 6, maxTextPerMessage: 900 }
+              : { maxMessages: 8, maxTextPerMessage: 1800 }),
+          ),
           tools: writeTools,
           stopWhen: writeTools ? stepCountIs(3) : undefined,
           abortSignal: request.signal,
