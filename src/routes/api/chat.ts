@@ -8,6 +8,7 @@ type ChatRequestBody = {
   messages?: unknown;
   name?: unknown;
   accessToken?: unknown;
+  timeZone?: unknown;
 };
 
 type PersonalContext = {
@@ -92,6 +93,44 @@ function messageText(message: UIMessage): string {
     .filter((part) => part.type === "text")
     .map((part) => part.text)
     .join(" ");
+}
+
+function localDateTimeToUtc(value: string, timeZone: string): string {
+  const match = /^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2})(?::(\\d{2}))?/.exec(value);
+  if (!match) {
+    const parsed = new Date(value);
+    if (!Number.isFinite(parsed.getTime())) throw new Error("The task deadline is not a valid date and time.");
+    return parsed.toISOString();
+  }
+
+  const [, year, month, day, hour, minute, second = "0"] = match;
+  const wallClockAsUtc = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second));
+  let timestamp = wallClockAsUtc;
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const parts = Object.fromEntries(formatter.formatToParts(new Date(timestamp)).map((part) => [part.type, part.value]));
+    const representedAsUtc = Date.UTC(
+      Number(parts.year), Number(parts.month) - 1, Number(parts.day),
+      Number(parts.hour), Number(parts.minute), Number(parts.second),
+    );
+    timestamp += wallClockAsUtc - representedAsUtc;
+  }
+
+  return new Date(timestamp).toISOString();
+}
+
+function normalizeRecordName(value: string): string {
+  return value.normalize("NFKD").replace(/[\\u0300-\\u036f]/g, "").toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]/gu, "");
 }
 
 function limitConversation(messages: UIMessage[]): UIMessage[] {
@@ -184,7 +223,7 @@ async function loadPersonalContext(
   return context;
 }
 
-function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, userId: string, messages: UIMessage[]) {
+function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, userId: string, messages: UIMessage[], timeZone: string) {
   const createTaskRecord = async (title: string, dueAt: string | null) => {
     const { data, error } = await supabase.from("tasks").insert({
       user_id: userId,
@@ -215,7 +254,8 @@ function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, u
         if (!dueAt && !(noDeadlineConfirmed === true && explicitlyNoDeadline)) {
           return { success: false, needsInformation: true, message: "Ask the user for the task's due date and time, or whether they want it saved without a deadline. Do not create it yet." };
         }
-        return createTaskRecord(title, dueAt ?? null);
+        const normalizedDueAt = dueAt ? localDateTimeToUtc(dueAt, timeZone) : null;
+        return createTaskRecord(title, normalizedDueAt);
       },
     }),
     createReminder: tool({
@@ -225,7 +265,7 @@ function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, u
         remindAt: z.string().datetime(),
       }),
       execute: async ({ title, remindAt }) => {
-        const result = await createTaskRecord(title, remindAt);
+        const result = await createTaskRecord(title, localDateTimeToUtc(remindAt, timeZone));
         if (!result.success) return result;
         const { data: settings } = await supabase.from("user_settings").select("reminders_enabled").eq("user_id", userId).maybeSingle();
         return {
@@ -323,18 +363,24 @@ function createLamplitTools(supabase: ReturnType<typeof createSupabaseClient>, u
           const uniqueRecords = records.filter((record, index) =>
             records.findIndex((candidate) =>
               candidate.recordType === record.recordType &&
-              candidate.name.toLowerCase() === record.name.toLowerCase(),
+              normalizeRecordName(candidate.name) === normalizeRecordName(record.name),
             ) === index,
           );
           const lookups = await Promise.all(uniqueRecords.map(async (record) => {
             if (record.recordType === "task") {
               const { data, error } = await supabase.from("tasks")
-                .select("id,title").eq("user_id", userId).ilike("title", record.name);
-              return { record, matches: data ?? [], error };
+                .select("id,title").eq("user_id", userId);
+              const matches = (data ?? []).filter((task) =>
+                normalizeRecordName(task.title) === normalizeRecordName(record.name),
+              );
+              return { record, matches, error };
             }
             const { data, error } = await supabase.from("trackers")
-              .select("id,name").eq("user_id", userId).ilike("name", record.name);
-            return { record, matches: data ?? [], error };
+              .select("id,name").eq("user_id", userId);
+            const matches = (data ?? []).filter((tracker) =>
+              normalizeRecordName(tracker.name) === normalizeRecordName(record.name),
+            );
+            return { record, matches, error };
           }));
 
           const problem = lookups.find((item) => item.error || item.matches.length !== 1);
@@ -483,7 +529,15 @@ export const Route = createFileRoute("/api/chat")({
         if (typeof body.accessToken === "string" && body.accessToken.length > 0) {
           try {
             const authenticated = await getAuthenticatedSupabase(body.accessToken);
-            writeTools = createLamplitTools(authenticated.supabase, authenticated.userId, messages);
+            const requestedTimeZone = typeof body.timeZone === "string" ? body.timeZone : "UTC";
+            let timeZone = "UTC";
+            try {
+              new Intl.DateTimeFormat("en-US", { timeZone: requestedTimeZone });
+              timeZone = requestedTimeZone;
+            } catch {
+              timeZone = "UTC";
+            }
+            writeTools = createLamplitTools(authenticated.supabase, authenticated.userId, messages, timeZone);
             const latestUserText = [...messages].reverse().find((message) => message.role === "user");
             const query = latestUserText ? messageText(latestUserText) : "";
             const isRecordMutation =
@@ -510,7 +564,8 @@ export const Route = createFileRoute("/api/chat")({
           model: groq("openai/gpt-oss-20b"),
           system: [
             systemPrompt(typeof body.name === "string" ? body.name : "", personalContext),
-            "For tasks: ask for a task title if missing, then ask for the due date AND time if the user has not provided them. If the user explicitly wants no deadline, save with noDeadlineConfirmed=true and dueAt=null. Tasks do not have goals, counts, targets, or units. Never invent task details or use your own clarification as a title. For daily action trackers: collect the action name and daily target number; a unit is optional. If the user asks to add both a task and an action, handle both in the same turn and ask one combined clarification only for missing details. For deleting: use deleteLamplitRecords for every deletion request. It supports named records and taskSelection filters: set completed=true for completed tasks, order='newest' for latest or order='oldest' for earliest, and limit for a requested number; omit limit to select all matching tasks. For requests such as all completed tasks, latest five completed tasks, or earliest five tasks, select the full group in one tool call. The tool returns the selected names; ask one confirmation naming the entire group. After the user's affirmative reply, call the same tool once with the same selection. The tool validates that the affirmative reply follows a confirmation naming every selected record. Do not ask for confirmation again after the tool succeeds; report the result and stop. A tab switch does not cancel an already given confirmation. For reminder settings: use setReminderEnabled when the user asks to enable or disable reminders; explain that browser notification permission may still be required. Reminders created as tasks need a title and date/time. Keep CRUD responses brief and do not claim success unless the tool confirms it.",
+            `The user's current local date and time is ${new Intl.DateTimeFormat("en-US", { timeZone, dateStyle: "full", timeStyle: "long" }).format(new Date())} in the ${timeZone} time zone. Interpret dates and times the user gives in this local time zone. For task and reminder dueAt/remindAt values, return the intended local calendar date and wall-clock time in ISO-like form; the server converts that wall-clock time into the correct UTC timestamp. Never treat a local time such as 11:59 PM as UTC.`,
+            "For tasks: ask for a task title if missing, then ask for the due date AND time if the user has not provided them. If the user explicitly wants no deadline, save with noDeadlineConfirmed=true and dueAt=null. Tasks do not have goals, counts, targets, or units. Never invent task details or use your own clarification as a title. For daily action trackers: collect the action name and daily target number; a unit is optional. If the user asks to add both a task and an action, handle both in the same turn and ask one combined clarification only for missing details. For deleting: use deleteLamplitRecords for every deletion request. Match the user's reference to a saved task/action even when capitalization, spaces, punctuation, or minor formatting differ; use the saved record's exact name in the tool call. Do not require the user to repeat the exact saved title. If multiple records could match, ask which one. The tool also supports taskSelection filters: set completed=true for completed tasks, order='newest' for latest or order='oldest' for earliest, and limit for a requested number; omit limit to select all matching tasks. For requests such as all completed tasks, latest five completed tasks, or earliest five tasks, select the full group in one tool call. The tool returns the selected names; ask one confirmation naming the entire group. After the user's affirmative reply, call the same tool once with the same selection. The tool validates that the affirmative reply follows a confirmation naming every selected record. Do not ask for confirmation again after the tool succeeds; report the result and stop. A tab switch does not cancel an already given confirmation. For reminder settings: use setReminderEnabled when the user asks to enable or disable reminders; explain that browser notification permission may still be required. Reminders created as tasks need a title and date/time. Keep CRUD responses brief and do not claim success unless the tool confirms it.",
             writeTools ? "This is a signed-in account. You can write tasks, action trackers, and reminder settings using the tools. Never create, change, or delete records unless the user asks." : "This is guest mode or an unauthenticated chat. You cannot take actions on the user's behalf: do not create, edit, delete, or manage tasks, action trackers, reminders, or daily logs. You may discuss them, answer questions, and suggest steps, but the user must make every change themselves. Explain that Lumen's record-management actions require signing in. Never imply that an operation was completed, and do not call unavailable tools.",
           ].join("\n\n"),
           messages: await convertToModelMessages(limitConversation(messages)),
