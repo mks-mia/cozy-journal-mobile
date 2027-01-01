@@ -169,8 +169,9 @@ function DiaryApp() {
   }, []);
 
   useEffect(() => {
-    // Show the guide for every signed-in or guest app session, including returning users.
-    if (userId || isGuest) setGuideOpen(true);
+    if (!userId && !isGuest) return;
+    const guideKey = `lamplit.guide.seen.${userId || "guest"}`;
+    if (localStorage.getItem(guideKey) !== "1") setGuideOpen(true);
   }, [userId, isGuest]);
 
   useEffect(() => {
@@ -484,6 +485,8 @@ function DiaryApp() {
   };
 
   const finishGuide = () => {
+    const guideKey = `lamplit.guide.seen.${userId || "guest"}`;
+    localStorage.setItem(guideKey, "1");
     setGuideOpen(false);
     setGuideStep(0);
   };
