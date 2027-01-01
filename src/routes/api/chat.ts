@@ -525,12 +525,12 @@ export const Route = createFileRoute("/api/chat")({
         const messages = body.messages as UIMessage[];
         let personalContext: PersonalContext | undefined;
         let writeTools: ReturnType<typeof createLamplitTools> | undefined;
+        let timeZone = "UTC";
 
         if (typeof body.accessToken === "string" && body.accessToken.length > 0) {
           try {
             const authenticated = await getAuthenticatedSupabase(body.accessToken);
             const requestedTimeZone = typeof body.timeZone === "string" ? body.timeZone : "UTC";
-            let timeZone = "UTC";
             try {
               new Intl.DateTimeFormat("en-US", { timeZone: requestedTimeZone });
               timeZone = requestedTimeZone;
