@@ -1495,6 +1495,7 @@ function TasksView({
 function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: number; userId: string; onChanged: () => void }) {
   const arenaRef = useRef<HTMLDivElement | null>(null);
   const [burst, setBurst] = useState<{ id: number; x: number; y: number } | null>(null);
+  const [poppedTaskId, setPoppedTaskId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const burstTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1615,6 +1616,7 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
     if (!arena || !bubble) return;
     const bubbleRect = bubble.getBoundingClientRect();
     const arenaRect = arena.getBoundingClientRect();
+    setPoppedTaskId(task.id);
     setBurst({
       id: Date.now(),
       x: bubbleRect.left - arenaRect.left + bubbleRect.width / 2,
@@ -1631,6 +1633,7 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
 
     if (!success) {
       setBurst(null);
+      setPoppedTaskId(null);
       showNotice("Could not save");
       return;
     }
@@ -1639,20 +1642,22 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
     if (burstTimer.current) clearTimeout(burstTimer.current);
     burstTimer.current = setTimeout(() => {
       setBurst(null);
+      setPoppedTaskId(null);
       showNotice(action === "complete" ? "Done 🥳" : "Deleted 🐶");
       onChanged();
-    }, 560);
+    }, 3000);
   };
 
-  const shards = Array.from({ length: 12 }, (_, index) => {
-    const angle = (Math.PI * 2 * index) / 12;
-    const distance = 42 + (index % 3) * 16;
-    return { x: Math.cos(angle) * distance, y: Math.sin(angle) * distance };
+  const shards = Array.from({ length: 18 }, (_, index) => {
+    const angle = (Math.PI * 2 * index) / 18 + (index % 2) * 0.12;
+    const distance = 78 + (index % 4) * 24;
+    return { x: Math.cos(angle) * distance, y: Math.sin(angle) * distance, delay: (index % 4) * 35, rotation: 180 + index * 31 };
   });
 
   return (
     <div ref={arenaRef} className="relative h-[min(58dvh,560px)] min-h-[320px] w-full overflow-hidden rounded-[24px] border border-white/55 bg-white/15 sm:min-h-[390px]">
-      {tasks.map((task, index) => (
+      <style>{`\n        @keyframes lamplit-balloon-shard {\n          0% { opacity: 1; transform: translate(-50%, -50%) rotate(0deg) scale(1); }\n          12% { opacity: 1; }\n          48% { opacity: .82; transform: translate(calc(-50% + var(--shard-x) * .72), calc(-50% + var(--shard-y) * .72)) rotate(var(--shard-rotation)) scale(.82); }\n          100% { opacity: 0; transform: translate(calc(-50% + var(--shard-x)), calc(-50% + var(--shard-y) + 34px)) rotate(calc(var(--shard-rotation) * 1.35)) scale(.12); }\n        }\n        @keyframes lamplit-balloon-ring {\n          0% { opacity: .9; transform: translate(-50%, -50%) scale(.12); }\n          18% { opacity: .55; }\n          100% { opacity: 0; transform: translate(-50%, -50%) scale(2.6); }\n        }\n        .task-balloon-shard { position: absolute; width: 5px; height: 13px; border-radius: 999px; background: linear-gradient(180deg, #fff, #d9b9d0 55%, #b78eaa); box-shadow: 0 1px 4px rgba(70,45,65,.16); animation: lamplit-balloon-shard 3s cubic-bezier(.12,.62,.28,1) both; }\n        .task-balloon-ring { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; border: 2px solid rgba(255,255,255,.9); border-radius: 50%; box-shadow: 0 0 18px rgba(255,255,255,.7); animation: lamplit-balloon-ring 3s ease-out both; }\n      `}</style>
+      {tasks.map((task, index) => poppedTaskId === task.id ? null : (
         <div
           key={task.id}
           data-floating-task={task.id}
@@ -1669,10 +1674,10 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
       ))}
       {burst && (
         <div key={burst.id} className="pointer-events-none absolute z-[90]" style={{ left: burst.x, top: burst.y }}>
+          <span className="task-balloon-ring" />
           {shards.map((shard, index) => (
-            <span key={index} className="task-burst-shard" style={{ left: "50%", top: "50%", "--shard-x": `${shard.x}px`, "--shard-y": `${shard.y}px` } as CSSProperties} />
+            <span key={index} className="task-balloon-shard" style={{ left: "50%", top: "50%", animationDelay: `${shard.delay}ms`, "--shard-x": `${shard.x}px`, "--shard-y": `${shard.y}px`, "--shard-rotation": `${shard.rotation}deg` } as CSSProperties} />
           ))}
-          <span className="task-burst-core" />
         </div>
       )}
       {notice && <div className="pointer-events-none absolute inset-0 z-[100] grid place-items-center"><span key={notice} className="task-pop-message rounded-full bg-ink px-6 py-3 font-serif text-[22px] text-vellum shadow-xl">{notice}</span></div>}
