@@ -1160,7 +1160,8 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
                       }
                     }}
                     aria-label={`Remove one from ${t.name}`}
-                    className="grid size-8 place-items-center rounded-full bg-white/70 font-sans text-[16px] text-ink ring-1 ring-ink/10"
+                    title={`Decrease ${t.name} by one`}
+                    className="grid size-8 place-items-center rounded-full bg-white/70 font-sans text-[16px] text-ink ring-1 ring-ink/10 transition-colors hover:bg-[#F2D9D5] hover:text-[#8C3D36] active:bg-[#DCA9A2] active:text-[#64251F] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A85D54]/50"
                   >
                     &minus;
                   </button>
@@ -1187,7 +1188,8 @@ function LogView({userId,onChanged,}: {userId: string;onChanged: () => void;}) {
                       }
                     }}
                     aria-label={`Add one to ${t.name}`}
-                    className="grid size-8 place-items-center rounded-full bg-ink font-sans text-[16px] text-vellum"
+                    title={`Increase ${t.name} by one`}
+                    className="grid size-8 place-items-center rounded-full bg-ink font-sans text-[16px] text-vellum transition-colors hover:bg-[#5D3D72] active:bg-[#3F2850] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#76518D]/60"
                   >
                     +
                   </button>
@@ -1632,10 +1634,12 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
       showNotice("Could not save");
       return;
     }
-    showNotice(action === "complete" ? "Complete" : "Deleted");
+    if (timer.current) clearTimeout(timer.current);
+    setNotice("");
     if (burstTimer.current) clearTimeout(burstTimer.current);
     burstTimer.current = setTimeout(() => {
       setBurst(null);
+      showNotice(action === "complete" ? "Done 🥳" : "Deleted 🐶");
       onChanged();
     }, 560);
   };
@@ -2675,7 +2679,7 @@ function GuidePopup({
         </div>
 
         <div className="mb-5 flex justify-center">
-          <div className="flex size-16 items-center justify-center rounded-2xl bg-[#A58AB9]/15 text-[#9275A8]">
+          <div className="flex size-16 items-center justify-center rounded-2xl bg-[#5D3D72] text-white shadow-sm">
             {step === 0 && <BookOpen size={30} />}
             {step === 1 && <NotebookPen size={30} />}
             {step === 2 && <ListChecks size={30} />}
@@ -2685,7 +2689,7 @@ function GuidePopup({
         </div>
 
         <div className="text-center">
-          <p className="font-mono text-[10px] font-medium uppercase tracking-[0.2em] text-[#9275A8]">
+          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-[#57346D]">
             {current.section}
           </p>
           <h2 className="mt-2 font-serif text-[26px] leading-tight text-ink">
@@ -2703,10 +2707,10 @@ function GuidePopup({
             </p>
           </div>
           <div className="mt-3 rounded-2xl bg-[#A58AB9]/10 p-3.5 text-left">
-            <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#9275A8]">
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#57346D]">
               A Lamplit tip
             </p>
-            <p className="mt-1.5 text-[12px] leading-[1.65] text-ink-soft">
+            <p className="mt-1.5 text-[12px] leading-[1.65] text-ink">
               {current.tip}
             </p>
           </div>
@@ -2718,8 +2722,8 @@ function GuidePopup({
               key={index}
               className={`h-1.5 rounded-full transition-all ${
                 index === step
-                  ? "w-6 bg-[#A58AB9]"
-                  : "w-1.5 bg-[#A58AB9]/25"
+                  ? "w-6 bg-[#5D3D72]"
+                  : "w-1.5 bg-[#5D3D72]/30"
               }`}
             />
           ))}
