@@ -434,3 +434,53 @@
 @media (prefers-reduced-motion: reduce) {
   .task-burst-shard, .task-burst-core { animation-duration: 1ms; }
 }
+
+
+/* Scattered sky details: soft clouds by day, a quiet galaxy at night. */
+.lamp::before, .lamp::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
+.lamp::before { opacity: .58; background-image:
+radial-gradient(ellipse 105px 34px at 8% 13%, rgb(255 255 255 / 68%) 0%, rgb(255 255 255 / 28%) 48%, transparent 78%),
+radial-gradient(ellipse 80px 27px at 14% 12%, rgb(255 255 255 / 52%) 0%, transparent 78%),
+radial-gradient(ellipse 125px 38px at 37% 31%, rgb(255 255 255 / 54%) 0%, rgb(255 255 255 / 20%) 50%, transparent 80%),
+radial-gradient(ellipse 90px 30px at 43% 30%, rgb(255 255 255 / 48%) 0%, transparent 78%),
+radial-gradient(ellipse 118px 36px at 76% 17%, rgb(255 255 255 / 58%) 0%, rgb(255 255 255 / 22%) 50%, transparent 80%),
+radial-gradient(ellipse 86px 28px at 83% 16%, rgb(255 255 255 / 50%) 0%, transparent 78%),
+radial-gradient(ellipse 130px 40px at 20% 72%, rgb(255 255 255 / 45%) 0%, transparent 80%),
+radial-gradient(ellipse 112px 34px at 62% 82%, rgb(255 255 255 / 48%) 0%, transparent 80%),
+radial-gradient(ellipse 95px 30px at 91% 66%, rgb(255 255 255 / 42%) 0%, transparent 80%);
+animation: cloud-drift 95s ease-in-out infinite alternate; }
+.lamp::after { opacity: 0; }
+.dark .lamp::before { opacity: .72; background-image:
+radial-gradient(ellipse 45% 30% at 14% 20%, rgb(100 91 170 / 18%), transparent 75%),
+radial-gradient(ellipse 42% 34% at 82% 24%, rgb(89 119 177 / 16%), transparent 76%),
+radial-gradient(ellipse 48% 36% at 54% 83%, rgb(125 83 153 / 15%), transparent 78%),
+radial-gradient(ellipse 30% 24% at 5% 88%, rgb(71 105 155 / 12%), transparent 78%);
+animation: galaxy-drift 110s ease-in-out infinite alternate; }
+.dark .lamp::after { opacity: .72; background-image:
+radial-gradient(1px 1px at 4% 9%, rgb(255 255 255 / 90%) 98%, transparent),
+radial-gradient(1.5px 1.5px at 13% 27%, rgb(255 255 255 / 85%) 98%, transparent),
+radial-gradient(1px 1px at 22% 7%, rgb(220 226 255 / 90%) 98%, transparent),
+radial-gradient(1px 1px at 31% 43%, rgb(255 255 255 / 78%) 98%, transparent),
+radial-gradient(1.5px 1.5px at 42% 16%, rgb(255 255 255 / 92%) 98%, transparent),
+radial-gradient(1px 1px at 51% 62%, rgb(220 226 255 / 86%) 98%, transparent),
+radial-gradient(1px 1px at 61% 32%, rgb(255 255 255 / 88%) 98%, transparent),
+radial-gradient(1.5px 1.5px at 72% 11%, rgb(255 255 255 / 90%) 98%, transparent),
+radial-gradient(1px 1px at 83% 48%, rgb(220 226 255 / 84%) 98%, transparent),
+radial-gradient(1px 1px at 94% 21%, rgb(255 255 255 / 88%) 98%, transparent),
+radial-gradient(1px 1px at 8% 73%, rgb(255 255 255 / 82%) 98%, transparent),
+radial-gradient(1.5px 1.5px at 19% 91%, rgb(220 226 255 / 90%) 98%, transparent),
+radial-gradient(1px 1px at 36% 81%, rgb(255 255 255 / 86%) 98%, transparent),
+radial-gradient(1px 1px at 48% 94%, rgb(255 255 255 / 84%) 98%, transparent),
+radial-gradient(1.5px 1.5px at 67% 78%, rgb(255 255 255 / 92%) 98%, transparent),
+radial-gradient(1px 1px at 78% 91%, rgb(220 226 255 / 88%) 98%, transparent),
+radial-gradient(1px 1px at 91% 79%, rgb(255 255 255 / 88%) 98%, transparent);
+animation: star-twinkle 5s ease-in-out infinite alternate; }
+@keyframes cloud-drift { from { transform: translate3d(-1.2%, -.5%, 0); } to { transform: translate3d(1.2%, .8%, 0); } }
+@keyframes galaxy-drift { from { transform: scale(1) translate3d(-.5%, 0, 0); } to { transform: scale(1.06) translate3d(.5%, .8%, 0); } }
+@keyframes star-twinkle { from { opacity: .48; } to { opacity: .9; } }
+.dark .task-floating-bubble { background: linear-gradient(145deg, rgb(58 62 91 / 97%), rgb(35 40 66 / 96%)); border-color: rgb(225 228 255 / 55%); box-shadow: 0 12px 30px rgb(0 0 0 / 34%), inset 0 2px 9px rgb(255 255 255 / 18%); }
+.task-floating-title { color: oklch(0.22 0.025 275); }
+.task-floating-due { color: oklch(0.42 0.035 275); }
+.dark .task-floating-title { color: oklch(0.98 0.008 285); text-shadow: 0 1px 2px rgb(0 0 0 / 28%); }
+.dark .task-floating-due { color: oklch(0.86 0.045 245); }
+@media (prefers-reduced-motion: reduce) { .lamp::before, .lamp::after { animation: none; } }

@@ -72,8 +72,6 @@ import {
   markMindfulNotifiedInSupabase,
   markMindfulShownInSupabase,
   syncMindfulShown,
-  exportData,
-  clearAllData,
   setActiveStorageUser,
   type DiaryPage,
   type LogEntry,
@@ -572,9 +570,6 @@ function DiaryApp() {
             if (error) console.error("Failed to log out:", error);
           }}
           onBack={() => go("pages")}
-          onCleared={() => {
-            refresh();
-          }}
         />
         ) : view === "page" && open ? (
           <PageView
@@ -1520,8 +1515,49 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
         vx: (i % 2 ? -1 : 1) * (0.55 + Math.random() * 0.55) * mobileMotionBoost,
         vy: (i % 3 ? 1 : -1) * (0.5 + Math.random() * 0.55) * mobileMotionBoost,
         size,
+        dragging: false,
       };
     });
+    const dragCleanups: Array<() => void> = [];
+    for (const body of bodies) {
+      const node = nodes.get(body.id);
+      if (!node) continue;
+      node.style.touchAction = "none";
+      node.style.cursor = "grab";
+      const onPointerDown = (event: PointerEvent) => {
+        if (event.target instanceof Element && event.target.closest("button")) return;
+        event.preventDefault();
+        body.dragging = true;
+        body.vx = 0;
+        body.vy = 0;
+        node.style.cursor = "grabbing";
+        node.setPointerCapture(event.pointerId);
+      };
+      const onPointerMove = (event: PointerEvent) => {
+        if (!body.dragging) return;
+        const rect = arena.getBoundingClientRect();
+        body.x = Math.max(0, Math.min(width - body.size, event.clientX - rect.left - body.size / 2));
+        body.y = Math.max(0, Math.min(height - body.size, event.clientY - rect.top - body.size / 2));
+        node.style.transform = `translate3d(${body.x}px, ${body.y}px, 0)`;
+      };
+      const onPointerUp = () => {
+        if (!body.dragging) return;
+        body.dragging = false;
+        node.style.cursor = "grab";
+        body.vx = (Math.random() < 0.5 ? -1 : 1) * 0.55;
+        body.vy = (Math.random() < 0.5 ? -1 : 1) * 0.5;
+      };
+      node.addEventListener("pointerdown", onPointerDown);
+      node.addEventListener("pointermove", onPointerMove);
+      node.addEventListener("pointerup", onPointerUp);
+      node.addEventListener("pointercancel", onPointerUp);
+      dragCleanups.push(() => {
+        node.removeEventListener("pointerdown", onPointerDown);
+        node.removeEventListener("pointermove", onPointerMove);
+        node.removeEventListener("pointerup", onPointerUp);
+        node.removeEventListener("pointercancel", onPointerUp);
+      });
+    }
     const resizeArena = () => {
       width = arena.clientWidth;
       height = arena.clientHeight;
@@ -1549,6 +1585,7 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
         const node = nodes.get(body.id);
         if (!node) continue;
         body.size = Math.max(node.offsetWidth, node.offsetHeight);
+        if (body.dragging) continue;
         body.x += body.vx * delta;
         body.y += body.vy * delta;
         if (body.x <= 0 || body.x + body.size >= width) {
@@ -1564,6 +1601,7 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
         for (let j = i + 1; j < bodies.length; j++) {
           const a = bodies[i]!;
           const b = bodies[j]!;
+          if (a.dragging || b.dragging) continue;
           const dx = b.x + b.size / 2 - (a.x + a.size / 2);
           const dy = b.y + b.size / 2 - (a.y + a.size / 2);
           const distance = Math.hypot(dx, dy);
@@ -1596,6 +1634,7 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
       cancelAnimationFrame(frame);
       resizeObserver?.disconnect();
       window.removeEventListener("resize", resizeArena);
+      dragCleanups.forEach((cleanup) => cleanup());
     };
   }, [tasks.map((task) => task.id).join("|")]);
 
@@ -1648,6 +1687,7 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
     }, 3000);
   };
 
+  const crowded = tasks.length > 10;
   const shards = Array.from({ length: 18 }, (_, index) => {
     const angle = (Math.PI * 2 * index) / 18 + (index % 2) * 0.12;
     const distance = 78 + (index % 4) * 24;
@@ -1661,14 +1701,14 @@ function FloatingTasks({ tasks, now, userId, onChanged }: { tasks: Task[]; now: 
         <div
           key={task.id}
           data-floating-task={task.id}
-          className={`absolute left-0 top-0 flex aspect-square min-h-[126px] w-[clamp(126px,32vw,164px)] flex-col items-center justify-center rounded-full border border-white/70 bg-[linear-gradient(145deg,rgb(255_255_255_/_82%),rgb(245_232_216_/_72%))] px-3 py-3 text-center shadow-[0_12px_28px_rgba(70,55,65,0.13),inset_0_2px_8px_rgba(255,255,255,0.9)] backdrop-blur-xl ring-1 ring-ink/10 sm:min-h-[142px] sm:w-[clamp(142px,18vw,180px)] xl:w-[clamp(150px,14vw,190px)] ${urgency(task, now) === "overdue" ? "outline outline-1 outline-alert/40" : ""}`}
+          className={`task-floating-bubble absolute left-0 top-0 flex aspect-square ${crowded ? "min-h-[88px] w-[clamp(88px,20vw,112px)] px-2 py-2 sm:min-h-[100px] sm:w-[clamp(100px,12vw,124px)] xl:w-[clamp(104px,9vw,132px)]" : "min-h-[126px] w-[clamp(126px,32vw,164px)] px-3 py-3 sm:min-h-[142px] sm:w-[clamp(142px,18vw,180px)] xl:w-[clamp(150px,14vw,190px)]"} flex-col items-center justify-center rounded-full border border-white/70 bg-[linear-gradient(145deg,rgb(255_255_255_/_82%),rgb(245_232_216_/_72%))] text-center shadow-[0_12px_28px_rgba(70,55,65,0.13),inset_0_2px_8px_rgba(255,255,255,0.9)] backdrop-blur-xl ring-1 ring-ink/10 ${urgency(task, now) === "overdue" ? "outline outline-1 outline-alert/40" : ""}`}
           style={{ zIndex: index + 1, willChange: "transform" }}
         >
-          <p className="line-clamp-3 w-full break-words font-serif text-[13px] font-semibold leading-tight text-ink sm:text-[15px]">{task.title}</p>
-          {task.dueAt !== null && <p className="mt-1 max-w-full truncate font-mono text-[8px] text-ink-soft sm:text-[9px]">{dueTime(task.dueAt)}</p>}
-          <div className="mt-2 flex items-center gap-1.5">
-            <button type="button" onClick={(event) => void popTask(task, "complete", event.currentTarget)} aria-label={`Complete ${task.title}`} className="rounded-full bg-ink px-2.5 py-1.5 font-mono text-[8px] uppercase tracking-wider text-vellum sm:px-3 sm:text-[9px]">Done</button>
-            <button type="button" onClick={(event) => void popTask(task, "delete", event.currentTarget)} aria-label={`Delete ${task.title}`} className="rounded-full bg-alert/10 px-2.5 py-1.5 font-mono text-[8px] uppercase tracking-wider text-alert sm:px-3 sm:text-[9px]">Del</button>
+          <p className={`task-floating-title line-clamp-3 w-full break-words font-serif font-semibold leading-tight ${crowded ? "text-[10px] sm:text-[11px]" : "text-[13px] sm:text-[15px]"}`}>{task.title}</p>
+          {task.dueAt !== null && <p className={`task-floating-due mt-1 max-w-full truncate font-mono ${crowded ? "text-[7px]" : "text-[8px] sm:text-[9px]"}`}>{dueTime(task.dueAt)}</p>}
+          <div className={`mt-2 flex items-center ${crowded ? "gap-1" : "gap-1.5"}`}>
+            <button type="button" onClick={(event) => void popTask(task, "complete", event.currentTarget)} aria-label={`Complete ${task.title}`} className={`rounded-full bg-ink font-mono uppercase tracking-wider text-vellum ${crowded ? "px-1.5 py-1 text-[7px]" : "px-2.5 py-1.5 text-[8px] sm:px-3 sm:text-[9px]"}`}>Done</button>
+            <button type="button" onClick={(event) => void popTask(task, "delete", event.currentTarget)} aria-label={`Delete ${task.title}`} className={`rounded-full bg-alert/10 font-mono uppercase tracking-wider text-alert ${crowded ? "px-1.5 py-1 text-[7px]" : "px-2.5 py-1.5 text-[8px] sm:px-3 sm:text-[9px]"}`}>Del</button>
           </div>
         </div>
       ))}
@@ -1890,7 +1930,6 @@ function SettingsView({
   onRename,
   onLogout,
   onBack,
-  onCleared,
   remindersEnabled,
   onReminderChange,
 }: {
@@ -1899,7 +1938,6 @@ function SettingsView({
   onRename: (value: string) => void;
   onLogout: () => void | Promise<void>;
   onBack: () => void;
-  onCleared: () => void;
   onReminderChange: (enabled: boolean) => void;
 }) {
   const user = useAuth();
@@ -1921,8 +1959,6 @@ function SettingsView({
     document.documentElement.classList.toggle("dark", darkMode);
     localStorage.setItem("lamplit.theme", darkMode ? "dark" : "light");
   }, [darkMode]);
-
-  const [confirming, setConfirming] = useState(false);
 
   const enableReminders = async () => {
     if (typeof Notification === "undefined") return;
@@ -1967,16 +2003,6 @@ function SettingsView({
         console.error("Push unsubscribe failed:", error);
       }
     }
-  };
-
-  const download = () => {
-    const blob = new Blob([exportData()], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `lamplit-backup-${todayKey()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   return (
@@ -2131,41 +2157,6 @@ function SettingsView({
         </div>
 
 
-        )}        {!isGuest && (
-        <div className="glass rounded-[16px] p-4 ring-1 ring-white/70">
-          <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-lamplight">
-            Your data
-          </p>
-          <p className="mt-2 font-sans text-[13px] leading-relaxed text-ink-soft">
-            Your Lamplit account is securely managed through Supabase. Diary pages are synced to your account, while daily logs, tasks, trackers, and other data are currently stored locally on this device.
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              onClick={download}
-              className="rounded-full bg-white/60 px-4 py-2.5 font-sans text-[13px] font-medium text-ink ring-1 ring-ink/10"
-            >
-              Export my data
-            </button>
-            {confirming ? (
-              <button
-                onClick={() => {
-                  clearAllData();
-                  onCleared();
-                }}
-                className="rounded-full bg-alert px-4 py-2.5 font-sans text-[13px] font-medium text-vellum"
-              >
-                Tap again to erase everything
-              </button>
-            ) : (
-              <button
-                onClick={() => setConfirming(true)}
-                className="rounded-full bg-white/40 px-4 py-2.5 font-sans text-[13px] font-medium text-ink-soft ring-1 ring-ink/10"
-              >
-                Clear all data
-              </button>
-            )}
-          </div>
-        </div>
         )}
       </section>
 
